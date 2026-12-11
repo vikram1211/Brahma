@@ -29,13 +29,22 @@ def _list(name: str) -> list[str]:
 
 @dataclass
 class Settings:
-    # --- data
+    # --- data source: "free" (ESPN + football-data.co.uk, no key) or "apifootball"
+    data_source: str = field(default_factory=lambda: os.getenv("DATA_SOURCE", "free").strip().lower())
+    espn_leagues: list[str] = field(default_factory=lambda: _list("ESPN_LEAGUES") or [
+        "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "ksa.1", "ind.1", "eng.2", "ned.1", "por.1"])
+    # weight of our own team model vs the market-implied xG. Backtests: 0 (pure market) had the best CLV.
+    model_weight: float = field(default_factory=lambda: _f("MODEL_WEIGHT", 0.0))
+    model_edge_gap: float = field(default_factory=lambda: _f("MODEL_EDGE_GAP", 0.07))
+    history_months: int = field(default_factory=lambda: _i("HISTORY_MONTHS", 18))
+    cache_dir: str = field(default_factory=lambda: os.getenv("CACHE_DIR", "data/cache"))
+    # --- data (API-Football mode)
     api_football_key: str = field(default_factory=lambda: os.getenv("API_FOOTBALL_KEY", ""))
     api_football_base: str = field(default_factory=lambda: os.getenv("API_FOOTBALL_BASE", "https://v3.football.api-sports.io"))
     timezone: str = field(default_factory=lambda: os.getenv("TIMEZONE", "Asia/Kolkata"))
     # API-Football league ids to watch; empty = every league that has odds
     leagues: list[int] = field(default_factory=lambda: [int(x) for x in _list("LEAGUES")])
-    sharp_bookmakers: list[str] = field(default_factory=lambda: [x.lower() for x in (_list("SHARP_BOOKMAKERS") or ["Pinnacle"])])
+    sharp_bookmakers: list[str] = field(default_factory=lambda: [x.lower() for x in (_list("SHARP_BOOKMAKERS") or ["Pinnacle", "Betfair Exchange"])])
     # bookmakers you can actually bet with; empty = all
     my_bookmakers: list[str] = field(default_factory=lambda: [x.lower() for x in _list("MY_BOOKMAKERS")])
 

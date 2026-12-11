@@ -169,7 +169,7 @@ def _evaluate(priced: pricing.Priced, ob: OddsBook, fx: Fixture, s: Settings, mo
         if fair_src and key in fair_src:
             n.append(f"fair price from {fair_src[key]}")
         out.append(Candidate(
-            fixture_id=fx.id, match=fx.label, league=f"{fx.country} - {fx.league}", mode=mode, market=mkt,
+            fixture_id=fx.id, match=fx.label, league=f"{fx.country} - {fx.league}" if fx.country else fx.league, mode=mode, market=mkt,
             selection=key, bookmaker=book, odds=odds, model_prob=round(p, 4),
             fair_odds=round(1 / p, 3) if p > 0 else 0.0, ev=round(ev, 4), stake_pct=round(stake * 100, 2),
             flag=flag, n_books=len(books), kickoff=fx.kickoff,
@@ -182,7 +182,8 @@ def _evaluate(priced: pricing.Priced, ob: OddsBook, fx: Fixture, s: Settings, mo
 
 
 def prematch_candidates(fx: Fixture, ob: OddsBook, s: Settings,
-                        team_xg: tuple[float, float] | None = None) -> tuple[tuple[float, float] | None, list[Candidate]]:
+                        team_xg: tuple[float, float] | None = None,
+                        weight: float | None = None) -> tuple[tuple[float, float] | None, list[Candidate]]:
     fair, src = fair_probabilities(ob, s.sharp_bookmakers)
     # fit only on 1X2 and half-goal totals (quarter/whole lines carry push effects)
     targets = {k: v for k, v in fair.items()
@@ -191,10 +192,10 @@ def prematch_candidates(fx: Fixture, ob: OddsBook, s: Settings,
         return None, []
     hx, ax, _err = pricing.fit_xg(targets)
     notes = [f"market-implied xG {hx:.2f}-{ax:.2f}"]
-    if team_xg and s.team_stats_weight > 0:
-        w = s.team_stats_weight
+    w = s.team_stats_weight if weight is None else weight
+    if team_xg and w > 0:
         hx, ax = round(w * team_xg[0] + (1 - w) * hx, 3), round(w * team_xg[1] + (1 - w) * ax, 3)
-        notes.append(f"blended {w:.0%} with team-stats xG {team_xg[0]:.2f}-{team_xg[1]:.2f}")
+        notes.append(f"blended {w:.0%} with model xG {team_xg[0]:.2f}-{team_xg[1]:.2f}")
     priced = pricing.price(pricing.MatchState(hx, ax))
     return (hx, ax), _evaluate(priced, ob, fx, s, "prematch", None, False, hx, ax, notes, src)
 

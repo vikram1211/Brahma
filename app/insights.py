@@ -82,7 +82,7 @@ def _is_main_ah(ob: OddsBook, key: str) -> bool:
 
 def _mk(fx: Fixture, kind, key, prob, best, ev, reason, mode="prematch") -> Insight:
     return Insight(
-        fixture_id=fx.id, match=fx.label, league=f"{fx.country} - {fx.league}", kind=kind, selection=key,
+        fixture_id=fx.id, match=fx.label, league=f"{fx.country} - {fx.league}" if fx.country else fx.league, kind=kind, selection=key,
         label=pretty_selection(key, fx.home, fx.away), prob=round(prob, 4),
         odds=best[1] if best else None, bookmaker=best[0] if best else None,
         ev=round(ev, 4) if ev is not None else None, reason=reason, mode=mode,
@@ -141,6 +141,27 @@ def prematch_insights(fx: Fixture, ob: OddsBook, xg: tuple[float, float], fair_n
     return out
 
 
+def model_insights(fx: Fixture, ob: OddsBook, model_xg: tuple[float, float], fair: dict[str, float],
+                   s: Settings) -> list[Insight]:
+    """Our own team model disagrees with the market's fair price (unproven: see README backtests)."""
+    out = []
+    mp = pricing.price(pricing.MatchState(*model_xg))
+    best_gap = None
+    for key in ("home", "draw", "away", "over2.5", "under2.5", "btts_yes", "btts_no"):
+        if key not in fair:
+            continue
+        p = mp.prob(key)
+        if p is not None and p - fair[key] >= s.model_edge_gap and (best_gap is None or p - fair[key] > best_gap[0]):
+            best_gap = (p - fair[key], key, p)
+    if best_gap:
+        gap, key, p = best_gap
+        best = _best(ob, key, s) or (max(ob.prices.get(key, {}).items(), key=lambda kv: kv[1]) if ob.prices.get(key) else None)
+        ev = mp.ev(key, best[1])[0] if best else None
+        out.append(_mk(fx, "model", key, p, best, ev,
+                        f"model {p*100:.0f}% vs market {fair[key]*100:.0f}% (model xG {model_xg[0]:.2f}-{model_xg[1]:.2f}); unproven"))
+    return out
+
+
 def live_insights(fx: Fixture, stats: LiveStats | None, ob: OddsBook, priced: pricing.Priced,
                   s: Settings) -> list[Insight]:
     out: list[Insight] = []
@@ -171,7 +192,7 @@ def live_insights(fx: Fixture, stats: LiveStats | None, ob: OddsBook, priced: pr
 
 
 _KIND_TITLE = {"strong": "💪 Strong picks", "near_value": "👀 Near value (watch the price)",
-               "mover": "📈 Market movers", "pressure": "🔥 Live pressure", "late_goals": "⏳ Late goals"}
+               "mover": "📈 Market movers", "model": "🧠 Model disagrees with market (unproven)", "pressure": "🔥 Live pressure", "late_goals": "⏳ Late goals"}
 
 
 def format_digest(items: list[Insight], max_lines: int = 15) -> str:

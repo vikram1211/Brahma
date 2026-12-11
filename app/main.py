@@ -23,10 +23,21 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("app")
 
 store = Store(settings.database_path)
-api = ApiFootball(settings.api_football_key, settings.api_football_base, settings.timezone,
-                  reserve=settings.min_requests_reserve)
 notifier = Notifier(settings)
-engine = Engine(settings, api, store, notifier)
+if settings.data_source == "apifootball":
+    api = ApiFootball(settings.api_football_key, settings.api_football_base, settings.timezone,
+                      reserve=settings.min_requests_reserve)
+    engine = Engine(settings, api, store, notifier)
+    SOURCE_OK = bool(settings.api_football_key)
+else:
+    from .free_engine import FreeEngine
+    api = None
+    engine = FreeEngine(settings, store, notifier)
+    SOURCE_OK = True
+
+
+def _remaining():
+    return api.remaining if api is not None else None
 _lock = asyncio.Lock()
 
 
@@ -38,7 +49,7 @@ async def _run(fn):
 async def prematch_loop():
     while True:
         res = await _run(engine.scan_prematch)
-        log.info("pre-match scan: %s (API remaining %s)", res, api.remaining)
+        log.info("pre-match scan: %s (API remaining %s)", res, _remaining())
         await asyncio.sleep(settings.prematch_poll_minutes * 60)
 
 
@@ -46,19 +57,20 @@ async def live_loop():
     await asyncio.sleep(20)
     while True:
         res = await _run(engine.scan_live)
-        log.info("live scan: %s (API remaining %s)", res, api.remaining)
+        log.info("live scan: %s (API remaining %s)", res, _remaining())
         await asyncio.sleep(settings.live_poll_seconds)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     tasks = []
-    if not settings.api_football_key:
+    if not SOURCE_OK:
         log.warning("API_FOOTBALL_KEY is not set: scanners are disabled")
     elif settings.scheduler_enabled:
         tasks = [asyncio.create_task(prematch_loop()), asyncio.create_task(live_loop())]
         if notifier.enabled:
-            notifier.send("✅ Football value alerts started. Scanning today's fixtures and live games.")
+            notifier.send("✅ Football value alerts started (" + ("free data: ESPN + football-data.co.uk"
+                          if api is None else "API-Football") + "). Scanning today's fixtures and live games.")
     yield
     for t in tasks:
         t.cancel()
@@ -74,10 +86,11 @@ def _auth(token: str | None):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "api_remaining": api.remaining, "api_calls": api.calls,
+    return {"ok": True, "source": settings.data_source, "api_remaining": _remaining(),
+            "api_calls": api.calls if api is not None else None,
             "paused_until": engine.paused_until.isoformat() if engine.paused_until else None,
             "pause_reason": engine.pause_reason,
-            "alerts_channel": notifier.enabled, "scanner": bool(settings.api_football_key)}
+            "alerts_channel": notifier.enabled, "scanner": SOURCE_OK}
 
 
 @app.get("/api/today")
@@ -190,11 +203,12 @@ def dashboard(token: str | None = Query(None)):
         f"<td>{i['prob'] * 100:.0f}%</td><td>{_odds(i['odds'])}</td>"
         f"<td>{_pct(i['ev'])}</td><td class=muted>{e(i['reason'])}</td></tr>"
         for i in picks) or "<tr><td colspan=8 class=muted>nothing yet</td></tr>"
-    left = api.remaining if api.remaining is not None else "?"
+    left = (f"API requests left today: {_remaining() if _remaining() is not None else '?'}"
+            if api is not None else "source: ESPN + football-data.co.uk (free)")
     return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
 <meta http-equiv=refresh content=60><title>Football value alerts</title><style>{CSS}</style></head><body>
 <h1>Football value alerts</h1>
-<div class=muted>API requests left today: {left} · live updated {e(str(live['ts']))} · today updated {e(str(today['ts']))}</div>
+<div class=muted>{left} · live updated {e(str(live['ts']))} · today updated {e(str(today['ts']))}</div>
 <h2>Live</h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
 <h2>Today ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</h2>
 <div class=wrap><table><tr><th>KO</th><th>Match</th><th>xG</th><th>Books</th><th>Best edges</th></tr>{rows_today}</table></div>

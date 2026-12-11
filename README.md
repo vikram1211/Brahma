@@ -2,23 +2,52 @@
 
 A small service that:
 
-- pulls **today's fixtures** and **in-play games** from [API-Football](https://www.api-football.com/)
+- pulls **today's fixtures and live games** from free sources (**ESPN** public API + **football-data.co.uk** CSVs, no API key)
 - prices 1X2, Over/Under, both teams to score and Asian handicap with a Poisson / Dixon-Coles model
-- compares those prices with every bookmaker's odds and sends **Telegram (or Discord) alerts** when a price has positive expected value
-- shows a live dashboard and logs every alert with its **closing-line value (CLV)**, so you can tell whether the alerts actually beat the market
+- sends **Telegram (or Discord) alerts** when a bookmaker price beats the fair price, plus a "worth a look" digest
+- fits **its own team-strength model** and includes a **walk-forward backtest** against Pinnacle's closing line
+- shows a live dashboard and logs every alert with its **closing-line value (CLV)**
 
 It never places bets.
 
 ```
-API-Football ──► fixtures, odds, live stats
-                    │
-                    ▼
-         scanner: fair prices ─► fitted xG ─► model prices ─► EV vs best price
-                    │
-     ┌──────────────┼───────────────┐
-     ▼              ▼               ▼
- Telegram       SQLite log      dashboard (/)
+ESPN  ──► fixtures, live minute/score/cards/shots, DraftKings odds (pre + live), results history
+football-data.co.uk ──► Bet365, Betfred, Sky Bet, Pinnacle*, Betfair Exchange, market max, xG, history
+                         │
+                         ▼
+   fair price (Pinnacle / Betfair Exchange) ─► fitted xG ─► model prices ─► EV vs best price
+                         │                         ▲
+                         │            own team model (optional blend, MODEL_WEIGHT)
+     ┌───────────────────┼────────────────┐
+     ▼                   ▼                ▼
+ Telegram           SQLite log      dashboard (/)
 ```
+
+## Data sources (free, `DATA_SOURCE=free`, the default)
+
+| Source | What it gives | Freshness |
+|---|---|---|
+| ESPN site API (`site.api.espn.com`) | fixtures for every `ESPN_LEAGUES` league (incl. Saudi `ksa.1`, ISL `ind.1`, Champions League), live minute, score, cards, shots, **DraftKings odds before and during the match**, monthly results for model training | live |
+| football-data.co.uk `fixtures.csv` | upcoming matches in ~20 European leagues with Bet365, Betfred, BetVictor, Paddy Power, Sky Bet, **Betfair Exchange** and the market's best price for 1X2, O/U 2.5 and Asian handicap | a snapshot, refreshed a few times a week |
+| football-data.co.uk results | years of results with **closing odds** (Pinnacle, best, average) and **match xG** for the current season | daily |
+
+ESPN matches and football-data matches are joined by date and fuzzy team names ("Manchester United" = "Man United").
+Live polling only runs for leagues that have a match in play. `DATA_SOURCE=apifootball` switches back to the API-Football engine.
+
+## Backtest: what actually has an edge?
+
+`python -m app.model.backtest --div E0 --seasons 2425 2526` refits the model every week on earlier matches only. It "bets" 1X2 and O/U 2.5 when EV against the opening best price is 3–8%, and grades every bet against **Pinnacle's no-vig closing price** (CLV). `w` is the weight on our own model; `w=0` means the fair price comes purely from the market.
+
+| League (2024/25 + 2025/26) | w | bets | avg CLV | bets beating the close |
+|---|---|---|---|---|
+| Premier League | **0** | 131 | **+2.6%** | 61% |
+| Premier League | 0.5 | 469 | −1.4% | 38% |
+| League One | **0** | 93 | **+0.9%** | 58% |
+| League One | 0.5 | 658 | −1.7% | 34% |
+| La Liga 2 | **0** | 108 | **+0.5%** | 47% |
+| La Liga 2 | 0.5 | 496 | −2.9% | 30% |
+
+Conclusion: **line shopping against a sharp price has a measurable edge, and our model does not (yet)**. Its log loss is worse than the closing line's. So `MODEL_WEIGHT=0` by default: value alerts are market-based, and the model only appears as a "🧠 model disagrees (unproven)" insight. Improve the model, rerun the backtest, and raise `MODEL_WEIGHT` only if CLV improves. ROI over a few hundred bets is mostly noise (one league showed −17% ROI with positive CLV).
 
 ## How value is found
 
@@ -55,9 +84,10 @@ A strong pick with negative EV still loses money on average. It tells you what i
 ## Setup
 
 ### 1. Keys you need
+No data key is needed in free mode. For alerts:
+
 | What | Where | Env var |
 |---|---|---|
-| API-Football key | dashboard.api-football.com (free: 100 requests/day; a paid plan is needed for steady in-play polling) | `API_FOOTBALL_KEY` |
 | Telegram bot | message @BotFather → `/newbot` → copy the token | `TELEGRAM_BOT_TOKEN` |
 | Your chat id | send your bot a message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id` | `TELEGRAM_CHAT_ID` |
 
@@ -79,7 +109,7 @@ uvicorn app.main:app --reload
 pytest -q
 ```
 
-## API quota
+## API quota (only for `DATA_SOURCE=apifootball`)
 
 With `LEAGUES` set (recommended), the service saves requests:
 - **Pre-match:** 1 request for today's fixtures, plus 1 per watched match kicking off within `PREMATCH_WINDOW_HOURS` (up to `MAX_PREMATCH_FIXTURES`), soonest first.
@@ -106,6 +136,9 @@ The **free plan (100/day)** settings in `.env.example` cover a normal day. On bu
 | `POST /api/test-alert` | send a test message |
 
 Add `?token=<DASHBOARD_TOKEN>` to every path once the token is set.
+
+## Own model (`app/model/dixon_coles.py`)
+Each team gets an attack and a defence rating, plus a league home advantage. Ratings come from a weighted Poisson fit on `HISTORY_MONTHS` of ESPN results (team ids are stable across seasons). Matches lose half their weight every 180 days, the target blends goals 50/50 with football-data xG where it exists, and a small ridge penalty keeps teams with few matches near average. The fit is redone once a day per league.
 
 ## Model assumptions (tune in `app/pricing.py`)
 | Constant | Default | Meaning |
