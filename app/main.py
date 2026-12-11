@@ -83,7 +83,7 @@ async def lifespan(_app: FastAPI):
     elif settings.scheduler_enabled:
         tasks = [asyncio.create_task(prematch_loop()), asyncio.create_task(live_loop())]
         if notifier.enabled:
-            notifier.send("✅ Football value alerts started (" + ("free data: ESPN + football-data.co.uk"
+            notifier.send("✅ Brahma started ( + ("free data: ESPN + football-data.co.uk"
                           if api is None else "API-Football") + "). Scanning today's fixtures and live games.")
     if poller is not None:
         threading.Thread(target=poller.run_forever, daemon=True, name="telegram-bot").start()
@@ -95,7 +95,7 @@ async def lifespan(_app: FastAPI):
         t.cancel()
 
 
-app = FastAPI(title="Football value alerts", lifespan=lifespan)
+app = FastAPI(title="Brahma: football value & in-play analysis", lifespan=lifespan)
 
 
 def _auth(token: str | None):
@@ -190,7 +190,7 @@ async def scan_now(kind: str, token: str | None = Query(None)):
 @app.post("/api/test-alert")
 def test_alert(token: str | None = Query(None)):
     _auth(token)
-    ok = notifier.send("🔔 Test alert from football value alerts.")
+    ok = notifier.send("🔔 Test alert from Brahma.")
     return {"sent": ok, "channel_configured": notifier.enabled}
 
 
@@ -262,8 +262,8 @@ def dashboard(token: str | None = Query(None)):
     left = (f"API requests left today: {_remaining() if _remaining() is not None else '?'}"
             if api is not None else "source: ESPN + football-data.co.uk (free)")
     return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
-<meta http-equiv=refresh content=60><title>Football value alerts</title><style>{CSS}</style></head><body>
-<h1>Football value alerts</h1>
+<meta http-equiv=refresh content=60><title>Brahma</title><style>{CSS}</style></head><body>
+<h1>Brahma</h1><div class=muted>football value alerts · in-play analysis</div>
 <div class=muted>{left} · live updated {e(str(live['ts']))} · today updated {e(str(today['ts']))}</div>
 <h2>Live</h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
 <h2>Today ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</h2>

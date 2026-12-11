@@ -129,7 +129,7 @@ def test_telegram_poller_only_answers_owner(tmp_path):
     p = TelegramPoller("T", "123", bot, transport=httpx.MockTransport(tg))
     p.poll_once(timeout=0)
     assert p.offset == 12
-    assert len(sent) == 1 and sent[0]["chat_id"] == "123" and "Commands" in sent[0]["text"]
+    assert len(sent) == 1 and sent[0]["chat_id"] == "123" and "Brahma: commands" in sent[0]["text"]
 
 
 # ------------------------------------------------------------------ real TheStatsAPI responses (captured)

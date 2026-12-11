@@ -124,7 +124,7 @@ class FootballData:
         self.cache_dir = cache_dir
         self.calls = 0
         self._c = httpx.Client(timeout=40, follow_redirects=True, transport=transport,
-                               headers={"User-Agent": "Mozilla/5.0 (football-value-alerts)"})
+                               headers={"User-Agent": "Mozilla/5.0 (brahma)"})
 
     def _csv(self, path: str, max_age_hours: float | None) -> list[dict]:
         local = os.path.join(self.cache_dir, path.replace("/", "_"))

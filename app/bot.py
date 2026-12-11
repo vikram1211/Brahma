@@ -97,7 +97,7 @@ class Bot:
                 return f"⚠️ Network error: {html.escape(str(e))}"
 
     def help(self) -> str:
-        return ("<b>Commands</b>\n"
+        return ("<b>Brahma: commands</b>\n"
                 "/today: today's matches (1 request)\n"
                 "/live: matches in play now, numbered (1 request)\n"
                 "/analyze 2: analyse match #2 from the last list (2–3 requests each, max 5 per command)\n"

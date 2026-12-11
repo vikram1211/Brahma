@@ -188,7 +188,7 @@ class Espn:
         self.cache_dir = cache_dir
         self.calls = 0
         self._c = httpx.Client(timeout=25, transport=transport, follow_redirects=True,
-                               headers={"User-Agent": "Mozilla/5.0 (football-value-alerts)"})
+                               headers={"User-Agent": "Mozilla/5.0 (brahma)"})
 
     def _get(self, url: str, **params) -> dict:
         self.calls += 1

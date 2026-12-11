@@ -1,4 +1,6 @@
-# Football value alerts
+# Brahma
+
+**Football value alerts and in-play analysis.**
 
 A small service that:
 
