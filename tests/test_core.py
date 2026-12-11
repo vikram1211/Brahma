@@ -198,3 +198,45 @@ def test_suspended_account_pauses_and_notifies_once(tmp_path):
     assert "suspended" in r["error"] and eng._paused()
     assert eng.scan_live().get("skipped") and eng.scan_prematch().get("skipped")
     assert api.calls == 1 and len(eng.notifier.sent) == 1
+
+
+# ------------------------------------------------------------------ insights
+def test_prematch_insights_kinds_and_dedupe(tmp_path):
+    from app import insights as ins
+    fx = parse_fixture(fakes.fixture(1, "NS", None, "Home Town", "Away City"))
+    ob = parse_prematch_odds(fakes.PREMATCH_ODDS)
+    s = settings(pick_min_prob=0.5)
+    xg, _ = scanner.prematch_candidates(fx, ob, s)
+    fair, _ = scanner.fair_probabilities(ob, s.sharp_bookmakers)
+    prev = dict(fair, home=fair["home"] - 0.06)
+    items = ins.prematch_insights(fx, ob, xg, fair, prev, s)
+    kinds = {i.kind for i in items}
+    assert "mover" in kinds
+    assert all(i.ev is None or i.ev < 1 for i in items)
+    for i in items:
+        if i.kind == "near_value":
+            assert s.near_value_min <= i.ev < s.min_edge_prematch and "becomes value at" in i.reason
+    st = Store(str(tmp_path / "i.db"))
+    assert st.new_insight(items[0]) and not st.new_insight(items[0])
+    txt = ins.format_digest(items)
+    assert "Worth a look" in txt and "Market movers" in txt
+
+
+def test_live_pressure_and_late_goals():
+    from app import insights as ins
+    fx = parse_fixture(fakes.fixture(2, "2H", 65, "Live FC", "Away Utd", 0, 0, fakes.LIVE_HOME, fakes.LIVE_AWAY))
+    st = parse_statistics(fakes.LIVE_STATS, fakes.LIVE_HOME)  # xG 1.35 v 0.30, 0-0
+    priced, _ = scanner.live_price(fx, st, (1.5, 1.1))
+    items = ins.live_insights(fx, st, parse_live_odds(fakes.LIVE_ODDS), priced, settings())
+    kinds = {i.kind: i for i in items}
+    assert kinds["pressure"].selection == "home"
+    assert kinds["late_goals"].selection == "over0.5"
+
+
+def test_engine_sends_one_digest(tmp_path):
+    eng, _ = make_engine(tmp_path, pick_min_prob=0.4)
+    r = eng.scan_prematch()
+    assert r["insights"] >= 1
+    digests = [m for m in eng.notifier.sent if "Worth a look" in m]
+    assert len(digests) == 1
+    assert eng.scan_prematch()["insights"] == 0  # same items are not re-sent

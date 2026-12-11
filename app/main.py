@@ -98,6 +98,12 @@ def api_alerts(token: str | None = Query(None), limit: int = 200):
     return store.alerts(limit)
 
 
+@app.get("/api/insights")
+def api_insights(token: str | None = Query(None), limit: int = 100):
+    _auth(token)
+    return store.insights(limit)
+
+
 @app.get("/api/scans")
 def api_scans(token: str | None = Query(None)):
     _auth(token)
@@ -149,6 +155,10 @@ def _pair(v):
     return "" if not v or v[0] is None else f"{v[0]:.2f}-{v[1]:.2f}"
 
 
+def _odds(v):
+    return "" if v is None else f"{v:.2f}"
+
+
 def _pct(v):
     return "" if v is None else f"{v * 100:+.1f}%"
 
@@ -157,6 +167,7 @@ def _pct(v):
 def dashboard(token: str | None = Query(None)):
     _auth(token)
     live, today, alerts = store.get_latest("live"), store.get_latest("today"), store.alerts(30)
+    picks = store.insights(40)
     e = html.escape
     rows_live = "".join(
         f"<tr><td>{e(r['match'])}<div class=muted>{e(r['league'])}</div></td>"
@@ -173,6 +184,12 @@ def dashboard(token: str | None = Query(None)):
         f"<td>{e(_sel(a))}</td><td>{a['odds']:.2f} <span class=muted>{e(a['bookmaker'])}</span></td>"
         f"<td>{_pct(a['ev'])}</td><td>{a['stake_pct']:.2f}%</td><td>{_pct(a.get('clv'))}</td></tr>"
         for a in alerts) or "<tr><td colspan=8 class=muted>no alerts yet</td></tr>"
+    rows_picks = "".join(
+        f"<tr><td>{e(i['ts'][5:16].replace('T', ' '))}</td><td>{e(i['kind'].replace('_', ' '))}</td>"
+        f"<td>{e(i['match'])}{' [' + e(i['score']) + ']' if i['score'] else ''}</td><td>{e(i['label'])}</td>"
+        f"<td>{i['prob'] * 100:.0f}%</td><td>{_odds(i['odds'])}</td>"
+        f"<td>{_pct(i['ev'])}</td><td class=muted>{e(i['reason'])}</td></tr>"
+        for i in picks) or "<tr><td colspan=8 class=muted>nothing yet</td></tr>"
     left = api.remaining if api.remaining is not None else "?"
     return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
 <meta http-equiv=refresh content=60><title>Football value alerts</title><style>{CSS}</style></head><body>
@@ -181,5 +198,6 @@ def dashboard(token: str | None = Query(None)):
 <h2>Live</h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
 <h2>Today ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</h2>
 <div class=wrap><table><tr><th>KO</th><th>Match</th><th>xG</th><th>Books</th><th>Best edges</th></tr>{rows_today}</table></div>
-<h2>Recent alerts</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Mode</th><th>Match</th><th>Selection</th><th>Odds</th><th>EV</th><th>Stake</th><th>CLV</th></tr>{rows_alerts}</table></div>
+<h2>Worth a look (not value: EV is your expected return)</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Kind</th><th>Match</th><th>Selection</th><th>Chance</th><th>Odds</th><th>EV</th><th>Why</th></tr>{rows_picks}</table></div>
+<h2>Recent value alerts</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Mode</th><th>Match</th><th>Selection</th><th>Odds</th><th>EV</th><th>Stake</th><th>CLV</th></tr>{rows_alerts}</table></div>
 </body></html>"""

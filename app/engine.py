@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from . import insights as ins
 from . import scanner
 from .alerts import Notifier, format_alert
 from .apifootball import (NOT_STARTED, AccountBlocked, ApiFootball, QuotaExhausted, parse_fixture, parse_live_odds,
@@ -56,6 +57,13 @@ class Engine:
     def _watched(self, fx) -> bool:
         return not self.s.leagues or fx.league_id in self.s.leagues
 
+    def _emit_insights(self, items) -> int:
+        """Send all new insights of a scan as one grouped message."""
+        new = [i for i in items if self.store.new_insight(i)]
+        if new:
+            self.notifier.send(ins.format_digest(new))
+        return len(new)
+
     def _emit(self, cands) -> int:
         sent = 0
         for c in cands:
@@ -74,9 +82,10 @@ class Engine:
             return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": self.pause_reason}
         calls0 = self.api.calls
         today = datetime.now(ZoneInfo(self.s.timezone)).strftime("%Y-%m-%d")
-        n_fx = n_c = n_a = 0
+        n_fx = n_c = n_a = n_i = 0
         err = None
         board = []
+        found = []
         try:
             fixtures = {f.id: f for f in map(parse_fixture, self.api.fixtures_by_date(today)) if self._watched(f)}
             self.kickoffs = [k for k in (self._ko(f) for f in fixtures.values()) if k]
@@ -119,9 +128,14 @@ class Engine:
                     self.store.update_closing(fx.id, sel, best, round(1 / fair[sel], 3) if sel in fair else None)
                 n_c += len(cands)
                 n_a += self._emit(cands)
+                prev = self.store.swap_fair(fx.id, fair)
+                picks = ins.prematch_insights(fx, ob, xg, fair, prev, self.s) if (xg and self.s.insights_enabled) else []
+                found += picks
                 board.append({"fixture_id": fx.id, "match": fx.label, "league": f"{fx.country} - {fx.league}",
                               "kickoff": fx.kickoff, "xg": xg, "books": len({b for v in ob.prices.values() for b in v}),
-                              "best": [asdict(c) for c in cands[:3]]})
+                              "best": [asdict(c) for c in cands[:3]],
+                              "insights": [asdict(i) for i in picks]})
+            n_i = self._emit_insights(found)
             board.sort(key=lambda r: r["kickoff"])
             self.store.set_latest("today", {"date": today, "fixtures_total": len(fixtures), "priced": board})
         except AccountBlocked as e:
@@ -133,7 +147,7 @@ class Engine:
             err = f"{type(e).__name__}: {e}"
             log.exception("pre-match scan failed")
         self.store.log_scan("prematch", n_fx, n_c, n_a, self.api.calls - calls0, self.api.remaining, err)
-        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "error": err}
+        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "insights": n_i, "error": err}
 
     # ------------------------------------------------------------ in-play
     def scan_live(self) -> dict:
@@ -142,9 +156,10 @@ class Engine:
         if not self.live_window_open():
             return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": "no watched match in play"}
         calls0 = self.api.calls
-        n_fx = n_c = n_a = 0
+        n_fx = n_c = n_a = n_i = 0
         err = None
         board = []
+        found = []
         try:
             live = [f for f in map(parse_fixture, self.api.live_fixtures()) if self._watched(f) and f.is_live]
             if live:
@@ -162,16 +177,23 @@ class Engine:
                         stats = None
                     xg = self.store.get_fixture_xg(fx.id)
                     estimate = xg is None
-                    cands = scanner.live_candidates(fx, stats, parse_live_odds(odds[fx.id]), xg or DEFAULT_XG,
-                                                    self.s, xg_is_estimate=estimate)
+                    lob = parse_live_odds(odds[fx.id])
+                    cands = scanner.live_candidates(fx, stats, lob, xg or DEFAULT_XG, self.s, xg_is_estimate=estimate)
                     n_c += len(cands)
                     n_a += self._emit(cands)
+                    picks = []
+                    if self.s.insights_enabled:
+                        priced, _ = scanner.live_price(fx, stats, xg or DEFAULT_XG)
+                        picks = ins.live_insights(fx, stats, lob, priced, self.s)
+                        found += picks
                     board.append({"fixture_id": fx.id, "match": fx.label, "league": f"{fx.country} - {fx.league}",
                                   "minute": fx.minute, "status": fx.status,
                                   "score": f"{fx.home_goals}-{fx.away_goals}",
                                   "reds": [fx.red_home, fx.red_away],
                                   "live_xg": [stats.xg_home, stats.xg_away] if stats else None,
-                                  "prematch_xg": xg, "best": [asdict(c) for c in cands[:3]]})
+                                  "prematch_xg": xg, "best": [asdict(c) for c in cands[:3]],
+                                  "insights": [asdict(i) for i in picks]})
+            n_i = self._emit_insights(found)
             self.store.set_latest("live", board)
         except AccountBlocked as e:
             err = self._block(e)
@@ -182,4 +204,4 @@ class Engine:
             err = f"{type(e).__name__}: {e}"
             log.exception("live scan failed")
         self.store.log_scan("live", n_fx, n_c, n_a, self.api.calls - calls0, self.api.remaining, err)
-        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "error": err}
+        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "insights": n_i, "error": err}

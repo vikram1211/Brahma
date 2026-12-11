@@ -61,6 +61,15 @@ class Settings:
     live_markets: list[str] = field(default_factory=lambda: _list("LIVE_MARKETS") or ["1x2", "totals", "btts"])
     live_ah_rest_of_match: bool = field(default_factory=lambda: _b("LIVE_AH_REST_OF_MATCH", True))
 
+    # --- insights ("worth a look", not value)
+    insights_enabled: bool = field(default_factory=lambda: _b("INSIGHTS_ENABLED", True))
+    pick_min_prob: float = field(default_factory=lambda: _f("PICK_MIN_PROB", 0.60))
+    max_picks_per_match: int = field(default_factory=lambda: _i("MAX_PICKS_PER_MATCH", 1))
+    near_value_min: float = field(default_factory=lambda: _f("NEAR_VALUE_MIN", -0.015))
+    move_threshold: float = field(default_factory=lambda: _f("MOVE_THRESHOLD", 0.04))
+    pressure_xg_gap: float = field(default_factory=lambda: _f("PRESSURE_XG_GAP", 0.8))
+    late_goals_xg_gap: float = field(default_factory=lambda: _f("LATE_GOALS_XG_GAP", 1.0))
+
     # --- scheduling / quota
     prematch_poll_minutes: int = field(default_factory=lambda: _i("PREMATCH_POLL_MINUTES", 30))
     live_poll_seconds: int = field(default_factory=lambda: _i("LIVE_POLL_SECONDS", 120))

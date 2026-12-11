@@ -36,6 +36,22 @@ The cached pre-match xG is combined with the minute, score, red cards and live x
 
 **Stakes** are ¼ Kelly, capped at `KELLY_CAP` (2%) of `BANKROLL`.
 
+## "Worth a look" insights
+
+Value alerts only fire when a price is too high. Insights cover bets that are interesting for other reasons. Each one shows its EV, so you can see what a non-value bet costs you on average. All new insights from a scan arrive as **one grouped Telegram message**, and each is sent only once (per score, for live games).
+
+| Kind | When | Setting |
+|---|---|---|
+| 💪 Strong pick | the model's most likely headline outcome (1X2, O/U 2.5, BTTS) is at or above `PICK_MIN_PROB` | `PICK_MIN_PROB=0.60`, `MAX_PICKS_PER_MATCH=1` |
+| 👀 Near value | the closest headline price is within `NEAR_VALUE_MIN` of being value; the message says the price at which it becomes value | `NEAR_VALUE_MIN=-0.015` |
+| 📈 Market mover | a fair probability rose by `MOVE_THRESHOLD` or more since the last scan (team news or sharp money) | `MOVE_THRESHOLD=0.04` |
+| 🔥 Live pressure | 25'–80', a team leads live xG by `PRESSURE_XG_GAP` but isn't winning | `PRESSURE_XG_GAP=0.8` |
+| ⏳ Late goals | 55'–80', live xG exceeds goals scored by `LATE_GOALS_XG_GAP` | `LATE_GOALS_XG_GAP=1.0` |
+
+Live insights need live xG, so they require `LIVE_STATS=true` (one extra request per live match). Turn the whole feed off with `INSIGHTS_ENABLED=false`.
+
+A strong pick with negative EV still loses money on average. It tells you what is likely, not what is profitable.
+
 ## Setup
 
 ### 1. Keys you need
@@ -84,6 +100,7 @@ The **free plan (100/day)** settings in `.env.example` cover a normal day. On bu
 | `/health` | status and remaining API requests |
 | `/api/today`, `/api/live` | latest scan results (JSON) |
 | `/api/alerts` | sent alerts with CLV |
+| `/api/insights` | sent "worth a look" insights |
 | `/api/scans` | scan log, including errors |
 | `POST /api/scan/prematch` / `POST /api/scan/live` | run a scan now |
 | `POST /api/test-alert` | send a test message |

@@ -199,11 +199,9 @@ def prematch_candidates(fx: Fixture, ob: OddsBook, s: Settings,
     return (hx, ax), _evaluate(priced, ob, fx, s, "prematch", None, False, hx, ax, notes, src)
 
 
-def live_candidates(fx: Fixture, stats: LiveStats | None, ob: OddsBook, prematch_xg: tuple[float, float],
-                    s: Settings, xg_is_estimate: bool = False) -> list[Candidate]:
+def live_price(fx: Fixture, stats: LiveStats | None, prematch_xg: tuple[float, float]) -> tuple[pricing.Priced, list[str]]:
+    """Remaining-goals model for a live match."""
     notes = []
-    if xg_is_estimate:
-        notes.append("no pre-match odds cached: used default xG (lower confidence)")
     red_h = max(fx.red_home, stats.red_home or 0) if stats else fx.red_home
     red_a = max(fx.red_away, stats.red_away or 0) if stats else fx.red_away
     st = pricing.MatchState(
@@ -219,6 +217,14 @@ def live_candidates(fx: Fixture, stats: LiveStats | None, ob: OddsBook, prematch
         st.minute = 45.0
     priced = pricing.price(st)
     notes.append(f"expected goals still to come {priced.rem_home:.2f}-{priced.rem_away:.2f}")
+    return priced, notes
+
+
+def live_candidates(fx: Fixture, stats: LiveStats | None, ob: OddsBook, prematch_xg: tuple[float, float],
+                    s: Settings, xg_is_estimate: bool = False) -> list[Candidate]:
+    priced, notes = live_price(fx, stats, prematch_xg)
+    if xg_is_estimate:
+        notes.insert(0, "no pre-match odds cached: used default xG (lower confidence)")
     markets = set(s.live_markets)
     return _evaluate(priced, ob, fx, s, "live", markets, s.live_ah_rest_of_match,
                      prematch_xg[0], prematch_xg[1], notes)

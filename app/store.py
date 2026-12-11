@@ -28,6 +28,16 @@ CREATE TABLE IF NOT EXISTS scans (
     ts TEXT, kind TEXT, fixtures INTEGER, candidates INTEGER, alerts INTEGER,
     api_calls INTEGER, api_remaining INTEGER, error TEXT
 );
+CREATE TABLE IF NOT EXISTS fair_history (
+    fixture_id INTEGER, selection TEXT, prob REAL, ts TEXT,
+    PRIMARY KEY (fixture_id, selection)
+);
+CREATE TABLE IF NOT EXISTS insights (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT, fixture_id INTEGER, match TEXT, kind TEXT, selection TEXT, label TEXT,
+    prob REAL, odds REAL, bookmaker TEXT, ev REAL, reason TEXT, mode TEXT, score TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_insights_key ON insights (fixture_id, kind, selection);
 CREATE TABLE IF NOT EXISTS latest (
     kind TEXT PRIMARY KEY, ts TEXT, payload TEXT
 );
@@ -112,6 +122,35 @@ class Store:
                 d["clv"] = round(d["odds"] / d["last_seen_fair"] - 1, 4)
             out.append(d)
         return out
+
+    # ---- fair-price history (for market movers)
+    def swap_fair(self, fixture_id: int, fair: dict[str, float]) -> dict[str, float]:
+        """Store the current fair probabilities and return the previous ones."""
+        with self.lock, self.db:
+            prev = {r["selection"]: r["prob"] for r in self.db.execute(
+                "SELECT selection, prob FROM fair_history WHERE fixture_id=?", (fixture_id,))}
+            self.db.executemany(
+                "INSERT INTO fair_history VALUES (?,?,?,?) ON CONFLICT(fixture_id, selection) DO UPDATE SET "
+                "prob=excluded.prob, ts=excluded.ts", [(fixture_id, k, v, now()) for k, v in fair.items()])
+        return prev
+
+    # ---- insights
+    def new_insight(self, i) -> bool:
+        """True (and recorded) if this insight wasn't sent before for the same match state."""
+        with self.lock, self.db:
+            r = self.db.execute("SELECT 1 FROM insights WHERE fixture_id=? AND kind=? AND selection=? "
+                                "AND COALESCE(score,'')=?", (i.fixture_id, i.kind, i.selection, i.score or "")).fetchone()
+            if r:
+                return False
+            self.db.execute("INSERT INTO insights (ts, fixture_id, match, kind, selection, label, prob, odds, bookmaker, "
+                            "ev, reason, mode, score) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (now(), i.fixture_id, i.match, i.kind, i.selection, i.label, i.prob, i.odds, i.bookmaker,
+                             i.ev, i.reason, i.mode, i.score))
+            return True
+
+    def insights(self, limit: int = 100) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM insights ORDER BY id DESC LIMIT ?", (limit,))]
 
     # ---- scans & latest snapshots for the dashboard
     def log_scan(self, kind, fixtures, candidates, alerts, api_calls, api_remaining, error=None):
