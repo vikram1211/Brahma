@@ -209,8 +209,11 @@ class Bot:
                  + (f"\n{e(fx.league)}" if fx.league else "")]
         # stats
         show = []
-        for k, (h, a) in state.stats.items():
-            if h is None:
+        order = ["expected_goals", "total_shots", "shots_on_target", "big_chances", "dangerous_attacks",
+                 "ball_possession", "corner_kicks", "red_cards"]
+        items = sorted(state.stats.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)
+        for k, (h, a) in items:
+            if h is None or (k not in order and len(show) >= 6):
                 continue
             nice = k.replace("_", " ")
             fmt = (lambda v: f"{v:.0f}%" if "possession" in k else (f"{v:.2f}" if v % 1 else f"{v:.0f}"))
@@ -230,8 +233,8 @@ class Bot:
         rows = []
         for k in keys:
             p = priced.prob(k)
-            if p is None:
-                continue
+            if p is None or p < 0.005 or p > 0.995:
+                continue  # already settled (e.g. BTTS once both teams have scored)
             best = None
             if lob and lob.prices.get(k):
                 best = max(lob.prices[k].items(), key=lambda kv: kv[1])

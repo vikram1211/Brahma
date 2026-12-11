@@ -257,6 +257,7 @@ def parse_live_stats(data: dict) -> LiveState:
     tot = find("total_shots")
     if tot[0] is not None:
         ls.shots_home, ls.shots_away = int(tot[0]), int(tot[1])
+
     try:
         minute = int(meta.get("elapsed_minutes")) if meta.get("elapsed_minutes") is not None else None
     except (TypeError, ValueError):

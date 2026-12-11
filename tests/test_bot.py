@@ -130,3 +130,48 @@ def test_telegram_poller_only_answers_owner(tmp_path):
     p.poll_once(timeout=0)
     assert p.offset == 12
     assert len(sent) == 1 and sent[0]["chat_id"] == "123" and "Commands" in sent[0]["text"]
+
+
+# ------------------------------------------------------------------ real TheStatsAPI responses (captured)
+def _real(name):
+    import os
+    with open(os.path.join(os.path.dirname(__file__), "data", name)) as fh:
+        return json.load(fh)
+
+
+def test_real_responses_parse_and_analyze(tmp_path):
+    ls = parse_live_stats(_real("statsapi_live-stats.json")["data"])
+    assert ls.live.xg_home == 0.65 and not ls.live.xg_is_proxy  # real xG, not the shots estimate
+    assert "dangerous_attacks" in ls.stats
+    pre = parse_odds(_real("statsapi_odds.json")["data"], "last_seen")
+    assert pre.prices["home"]["Bet365"] == 1.90 and "over2.5" in pre.prices
+    live = parse_odds(_real("statsapi_odds_live.json")["data"], "live")
+    assert live.prices["draw"]["Bet365"] == 2.40 and live.prices["over3.25"]["Bet365"] == 1.925
+
+    calls = []
+    real = {"list": _real("statsapi_live_list.json"), "ls": _real("statsapi_live-stats.json"),
+            "odds": _real("statsapi_odds.json"), "live": _real("statsapi_odds_live.json")}
+    mid = real["ls"]["data"]["match_id"]
+
+    def handler(req):
+        calls.append(req.url.path)
+        p = req.url.path
+        hdr = {"X-Monthly-Quota-Remaining": "190"}
+        if p.endswith("/football/matches"):
+            return httpx.Response(200, headers=hdr, json=real["list"])
+        if p.endswith("/live-stats"):
+            return httpx.Response(200, headers=hdr, json=real["ls"])
+        if p.endswith("/odds/live"):
+            return httpx.Response(200, headers=hdr, json=real["live"])
+        if p.endswith("/odds"):
+            return httpx.Response(200, headers=hdr, json=real["odds"])
+        return httpx.Response(200, headers=hdr, json={"data": []})
+    s = settings(database_path=str(tmp_path / "r.db"), timezone="Asia/Kolkata")
+    bot = Bot(s, StatsApi("k", debug_dir=str(tmp_path / "d"), transport=httpx.MockTransport(handler)),
+              Store(s.database_path), lambda t: None)
+    bot.handle("/live")
+    idx = [i for i, m in enumerate(bot.last_list, 1) if m.id == mid][0]
+    rep = bot.handle(f"/analyze {idx}")
+    assert "1-1" in rep and "Prices" in rep and "Verdict" in rep
+    assert "xG 0.65–0.78" in rep and "dangerous attacks" in rep
+    assert "Both teams to score" not in rep.split("<b>Prices</b>")[1].split("<b>Verdict</b>")[0]  # settled at 1-1
