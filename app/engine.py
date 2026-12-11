@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from . import scanner
 from .alerts import Notifier, format_alert
-from .apifootball import (NOT_STARTED, ApiFootball, QuotaExhausted, parse_fixture, parse_live_odds,
+from .apifootball import (NOT_STARTED, AccountBlocked, ApiFootball, QuotaExhausted, parse_fixture, parse_live_odds,
                           parse_prematch_odds, parse_statistics)
 from .config import Settings
 from .store import Store
@@ -22,6 +22,22 @@ class Engine:
     def __init__(self, s: Settings, api: ApiFootball, store: Store, notifier: Notifier):
         self.s, self.api, self.store, self.notifier = s, api, store, notifier
         self.kickoffs: list[datetime] | None = None  # watched kickoffs from the last pre-match scan
+        self.paused_until: datetime | None = None
+        self.pause_reason: str | None = None
+
+    def _paused(self) -> bool:
+        return bool(self.paused_until and datetime.now(timezone.utc) < self.paused_until)
+
+    def _block(self, err: AccountBlocked) -> str:
+        """Stop hammering the API for an hour and tell the user once."""
+        first = not self._paused()
+        self.paused_until = datetime.now(timezone.utc) + timedelta(hours=1)
+        self.pause_reason = str(err)
+        if first:
+            self.notifier.send("⛔ API-Football refused the account, so scanning is paused for 1 hour.\n"
+                               f"{err}\nCheck https://dashboard.api-football.com")
+        log.error("%s - pausing scans for 1 hour", err)
+        return str(err)
 
     @staticmethod
     def _ko(fx) -> datetime | None:
@@ -54,6 +70,8 @@ class Engine:
 
     # ------------------------------------------------------------ pre-match
     def scan_prematch(self) -> dict:
+        if self._paused():
+            return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": self.pause_reason}
         calls0 = self.api.calls
         today = datetime.now(ZoneInfo(self.s.timezone)).strftime("%Y-%m-%d")
         n_fx = n_c = n_a = 0
@@ -106,6 +124,8 @@ class Engine:
                               "best": [asdict(c) for c in cands[:3]]})
             board.sort(key=lambda r: r["kickoff"])
             self.store.set_latest("today", {"date": today, "fixtures_total": len(fixtures), "priced": board})
+        except AccountBlocked as e:
+            err = self._block(e)
         except QuotaExhausted as e:
             err = str(e)
             log.warning(err)
@@ -117,6 +137,8 @@ class Engine:
 
     # ------------------------------------------------------------ in-play
     def scan_live(self) -> dict:
+        if self._paused():
+            return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": self.pause_reason}
         if not self.live_window_open():
             return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": "no watched match in play"}
         calls0 = self.api.calls
@@ -151,6 +173,8 @@ class Engine:
                                   "live_xg": [stats.xg_home, stats.xg_away] if stats else None,
                                   "prematch_xg": xg, "best": [asdict(c) for c in cands[:3]]})
             self.store.set_latest("live", board)
+        except AccountBlocked as e:
+            err = self._block(e)
         except QuotaExhausted as e:
             err = str(e)
             log.warning(err)

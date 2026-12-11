@@ -75,6 +75,8 @@ def _auth(token: str | None):
 @app.get("/health")
 def health():
     return {"ok": True, "api_remaining": api.remaining, "api_calls": api.calls,
+            "paused_until": engine.paused_until.isoformat() if engine.paused_until else None,
+            "pause_reason": engine.pause_reason,
             "alerts_channel": notifier.enabled, "scanner": bool(settings.api_football_key)}
 
 

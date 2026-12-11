@@ -22,6 +22,10 @@ class QuotaExhausted(RuntimeError):
     pass
 
 
+class AccountBlocked(RuntimeError):
+    """API-Football refused the account itself (suspended, invalid key, plan problem)."""
+
+
 class ApiFootball:
     def __init__(self, key: str, base: str, timezone: str = "UTC", reserve: int = 10,
                  transport: httpx.BaseTransport | None = None):
@@ -46,6 +50,8 @@ class ApiFootball:
         body = r.json()
         errors = body.get("errors")
         if errors:
+            if isinstance(errors, dict) and ({"access", "token", "requests"} & set(errors)):
+                raise AccountBlocked(f"API-Football refused the account: {errors}")
             raise RuntimeError(f"API-Football error on {path}: {errors}")
         return body
 

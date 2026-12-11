@@ -185,3 +185,16 @@ def test_league_mode_uses_per_fixture_odds_and_live_window(tmp_path):
     ko = datetime.fromisoformat("2099-12-11T20:00:00+05:30")
     assert eng.live_window_open(ko + timedelta(minutes=60))
     assert not eng.live_window_open(ko + timedelta(hours=5))
+
+
+def test_suspended_account_pauses_and_notifies_once(tmp_path):
+    import httpx
+    s = settings(database_path=str(tmp_path / "t.db"))
+    tr = httpx.MockTransport(lambda req: httpx.Response(200, json={"response": [], "errors": {
+        "access": "Your account is suspended"}}))
+    api = ApiFootball("k", "https://fake", transport=tr)
+    eng = Engine(s, api, Store(s.database_path), Notifier(s))
+    r = eng.scan_prematch()
+    assert "suspended" in r["error"] and eng._paused()
+    assert eng.scan_live().get("skipped") and eng.scan_prematch().get("skipped")
+    assert api.calls == 1 and len(eng.notifier.sent) == 1
