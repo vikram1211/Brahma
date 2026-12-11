@@ -67,6 +67,20 @@ The cached pre-match xG is combined with the minute, score, red cards and live x
 
 **Stakes** are ¼ Kelly, capped at `KELLY_CAP` (2%) of `BANKROLL`.
 
+## Telegram commands (TheStatsAPI, on demand)
+
+With `STATSAPI_KEY` set, the bot answers commands in your Telegram chat (only `TELEGRAM_CHAT_ID`; everyone else is ignored).
+TheStatsAPI is **never polled automatically**: each command spends requests only when you send it, and every reply shows how many are left.
+
+| Command | What it does | Requests |
+|---|---|---|
+| `/today` | today's matches with kick-off (your timezone), competition, 🔴 live / ✅ finished | 1 (+1 once for league names) |
+| `/live` | matches in play now, numbered; 💹 = live odds available | 1 |
+| `/analyze 2` or `/analyze 1 3` | in-play analysis: minute, score, stats, xG (or a shots-based estimate), the model's remaining-goals forecast, probabilities and fair odds vs live prices, value / CHECK flags, pressure and late-goals insights | 2–3 per match (pre-match odds are cached after the first time) |
+| `/usage` | requests left, from the last response headers | 0 |
+
+The service refuses to spend below `STATSAPI_RESERVE` (default 5) requests. The last raw response of each endpoint is saved, and `GET /api/statsapi/debug?token=…` shows it, so parsing can be fixed without spending more requests.
+
 ## "Worth a look" insights
 
 Value alerts only fire when a price is too high. Insights cover bets that are interesting for other reasons. Each one shows its EV, so you can see what a non-value bet costs you on average. All new insights from a scan arrive as **one grouped Telegram message**, and each is sent only once (per score, for live games).

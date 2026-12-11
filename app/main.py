@@ -36,6 +36,20 @@ else:
     SOURCE_OK = True
 
 
+bot = poller = None
+if settings.statsapi_key:
+    import threading
+
+    from .bot import Bot, TelegramPoller
+    from .statsapi import StatsApi
+    import os as _os
+    stats_api = StatsApi(settings.statsapi_key, reserve=settings.statsapi_reserve,
+                         debug_dir=_os.path.join(_os.path.dirname(settings.database_path) or ".", "statsapi_debug"))
+    bot = Bot(settings, stats_api, store, notifier.send)
+    if settings.telegram_bot_token and settings.telegram_chat_id:
+        poller = TelegramPoller(settings.telegram_bot_token, settings.telegram_chat_id, bot)
+
+
 def _remaining():
     return api.remaining if api is not None else None
 _lock = asyncio.Lock()
@@ -71,7 +85,12 @@ async def lifespan(_app: FastAPI):
         if notifier.enabled:
             notifier.send("✅ Football value alerts started (" + ("free data: ESPN + football-data.co.uk"
                           if api is None else "API-Football") + "). Scanning today's fixtures and live games.")
+    if poller is not None:
+        threading.Thread(target=poller.run_forever, daemon=True, name="telegram-bot").start()
+        log.info("Telegram command bot started (/today /live /analyze /usage)")
     yield
+    if poller is not None:
+        poller.stop = True
     for t in tasks:
         t.cancel()
 
@@ -87,6 +106,7 @@ def _auth(token: str | None):
 @app.get("/health")
 def health():
     return {"ok": True, "source": settings.data_source, "api_remaining": _remaining(),
+            "statsapi_remaining": bot.api.quota_remaining if bot else None,
             "api_calls": api.calls if api is not None else None,
             "paused_until": engine.paused_until.isoformat() if engine.paused_until else None,
             "pause_reason": engine.pause_reason,
@@ -109,6 +129,35 @@ def api_live(token: str | None = Query(None)):
 def api_alerts(token: str | None = Query(None), limit: int = 200):
     _auth(token)
     return store.alerts(limit)
+
+
+@app.post("/api/bot")
+def bot_command(text: str = Query(...), token: str | None = Query(None), send: bool = Query(False)):
+    """Run a bot command (same as sending it on Telegram). Spends StatsAPI requests like the command does."""
+    _auth(token)
+    if bot is None:
+        raise HTTPException(404, "STATSAPI_KEY not set")
+    reply = bot.handle(text)
+    if send and poller is not None:
+        poller.reply(reply)
+    return {"reply": reply, "quota_remaining": bot.api.quota_remaining, "calls": bot.api.calls}
+
+
+@app.get("/api/statsapi/debug")
+def statsapi_debug(token: str | None = Query(None)):
+    """Last raw response per StatsAPI endpoint (for fixing parsers without spending requests)."""
+    _auth(token)
+    if bot is None:
+        raise HTTPException(404, "STATSAPI_KEY not set")
+    import json as _json
+    import os as _os
+    d = bot.api.debug_dir
+    out = {}
+    if _os.path.isdir(d):
+        for f in sorted(_os.listdir(d)):
+            with open(_os.path.join(d, f)) as fh:
+                out[f] = _json.load(fh)
+    return out
 
 
 @app.get("/api/insights")
