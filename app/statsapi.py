@@ -112,7 +112,7 @@ class StatsApi:
         return self.get(f"/football/teams/{team_id}/injuries-suspensions", current="true").get("data", {})
 
     def team_players(self, team_id: str) -> list[dict]:
-        return self.get(f"/football/teams/{team_id}/players", per_page=100).get("data", [])
+        return self.get(f"/football/teams/{team_id}/players").get("data", [])  # takes no query parameters
 
     def competitions(self, page: int = 1) -> dict:
         return self.get("/football/competitions", page=page, per_page=100)

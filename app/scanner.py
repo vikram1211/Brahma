@@ -131,6 +131,13 @@ def team_stats_xg(home_stats: dict, away_stats: dict, league_avg: float = 1.35) 
 
 
 # ------------------------------------------------------------------ candidates
+def effective_odds(book: str, odds: float, s: Settings) -> float:
+    """Exchange prices pay winnings minus commission."""
+    if "exchange" in book.lower():
+        return 1 + (odds - 1) * (1 - s.exchange_commission)
+    return odds
+
+
 def _allowed_book(book: str, s: Settings) -> bool:
     return not s.my_bookmakers or book.lower() in s.my_bookmakers
 
@@ -144,7 +151,10 @@ def _evaluate(priced: pricing.Priced, ob: OddsBook, fx: Fixture, s: Settings, mo
         mkt = market_of(key)
         if mkt == "other" or (markets and mkt not in markets):
             continue
-        usable = {b: o for b, o in books.items() if _allowed_book(b, s) and b.lower() not in s.sharp_bookmakers}
+        # pre-match: sharp books set the fair price, so only the others are "bettable" value.
+        # in-play the model sets the fair price, so every book counts (exchanges after commission).
+        usable = {b: effective_odds(b, o, s) for b, o in books.items()
+                  if _allowed_book(b, s) and (mode == "live" or b.lower() not in s.sharp_bookmakers)}
         if mode == "prematch" and len(books) < s.min_bookmakers:
             continue
         if not usable:
@@ -168,9 +178,11 @@ def _evaluate(priced: pricing.Priced, ob: OddsBook, fx: Fixture, s: Settings, mo
         n = list(notes)
         if fair_src and key in fair_src:
             n.append(f"fair price from {fair_src[key]}")
+        if "exchange" in book.lower():
+            n.append(f"exchange price {books[book]:.2f} counted as {odds:.2f} after {s.exchange_commission:.0%} commission")
         out.append(Candidate(
             fixture_id=fx.id, match=fx.label, league=f"{fx.country} - {fx.league}" if fx.country else fx.league, mode=mode, market=mkt,
-            selection=key, bookmaker=book, odds=odds, model_prob=round(p, 4),
+            selection=key, bookmaker=book, odds=round(books[book], 3), model_prob=round(p, 4),
             fair_odds=round(1 / p, 3) if p > 0 else 0.0, ev=round(ev, 4), stake_pct=round(stake * 100, 2),
             flag=flag, n_books=len(books), kickoff=fx.kickoff,
             minute=fx.minute if mode == "live" else None,

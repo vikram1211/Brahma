@@ -250,3 +250,24 @@ def test_analyze_full_flags_and_caches(tmp_path):
     assert len(calls) - n1 == 2  # live-stats + live odds only; everything else cached
     log = bot.store.second_opinions()
     assert log and log[0]["flags"] and log[0]["alt_home_xg"] > log[0]["market_home_xg"]
+
+
+def test_live_counts_exchange_after_commission(tmp_path):
+    from app import scanner
+    from app.apifootball import Fixture, OddsBook
+    s = settings()
+    assert scanner.effective_odds("Betfair Exchange", 3.0, s) == 1 + 2 * 0.98
+    fx = Fixture(1, "", "2H", 52, 0, "L", "", None, 0, "H", 0, "A", 1, 1)
+    ob = OddsBook(1)
+    ob.add("under2.5", "Betfair Exchange", 3.35)
+    st = parse_live_stats(_real("statsapi_live-stats.json")["data"])
+    cands = scanner.live_candidates(fx, st.live, ob, (1.57, 1.02), settings(min_edge_live=0.0, max_edge_live=1.0))
+    assert cands and cands[0].bookmaker == "Betfair Exchange" and cands[0].odds == 3.35
+    assert any("after 2% commission" in n for n in cands[0].notes)
+
+
+def test_squad_request_has_no_query_params(tmp_path):
+    seen = []
+    tr = httpx.MockTransport(lambda req: (seen.append(str(req.url)), httpx.Response(200, json={"data": []}))[1])
+    StatsApi("k", debug_dir=str(tmp_path), transport=tr).team_players("tm_1")
+    assert seen[0].endswith("/football/teams/tm_1/players")

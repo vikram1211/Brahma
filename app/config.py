@@ -71,6 +71,7 @@ class Settings:
     # fraction of weight on the team-stats estimate vs market-implied xG (0 = pure market)
     team_stats_weight: float = field(default_factory=lambda: _f("TEAM_STATS_WEIGHT", 0.0))
     live_markets: list[str] = field(default_factory=lambda: _list("LIVE_MARKETS") or ["1x2", "totals", "btts"])
+    exchange_commission: float = field(default_factory=lambda: _f("EXCHANGE_COMMISSION", 0.02))
     live_ah_rest_of_match: bool = field(default_factory=lambda: _b("LIVE_AH_REST_OF_MATCH", True))
 
     # --- insights ("worth a look", not value)

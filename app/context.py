@@ -92,37 +92,40 @@ def gather(api: StatsApi, store: Store, m: SMatch) -> Context:
                     tc.xg_against_pg = float(st["expected_goals_against"]) / n
             except (StatsApiError, BudgetExhausted) as e:
                 tc.errors.append(f"season stats unavailable ({getattr(e, 'code', '') or e})")
-        # injuries / suspensions + squad values (to know who is a key player)
+        # injuries / suspensions (names and "key player" status come from the squad list)
+        out_ids: dict[str, str] = {}
         try:
             inj = _cached(store, f"sa:injuries:{tid}", 6, lambda: api.injuries(tid))
-            out_ids = {}
             for i in inj.get("injuries") or []:
                 if i.get("active", True):
                     out_ids[str(i.get("player_id"))] = f"injured: {i.get('reason') or i.get('status') or '?'}"
             for sus in inj.get("suspensions") or []:
                 if sus.get("active", True):
-                    out_ids[str(sus.get("player_id"))] = f"suspended: {sus.get('reason') or ''}".strip()
-            starters = set()
-            if lineup and isinstance(lineup.get(side), dict):
-                tc.formation = lineup[side].get("formation")
-                starters = {str(p.get("id")) for p in lineup[side].get("starting_xi") or []}
-            need_squad = bool(out_ids) or (lineup and lineup.get("confirmed") and starters)
-            if need_squad:
+                    why = str(sus.get("reason") or "").replace("_", " ")
+                    out_ids[str(sus.get("player_id"))] = f"suspended ({why})" if why else "suspended"
+        except (StatsApiError, BudgetExhausted) as e:
+            tc.errors.append(f"injuries unavailable ({getattr(e, 'code', '') or e})")
+        starters = set()
+        if lineup and isinstance(lineup.get(side), dict):
+            tc.formation = lineup[side].get("formation")
+            starters = {str(p.get("id")) for p in lineup[side].get("starting_xi") or []}
+        rank, names, ranked = {}, {}, []
+        if out_ids or (lineup and lineup.get("confirmed") and starters):
+            try:
                 squad = _cached(store, f"sa:squad:{tid}", 24 * 7, lambda: api.team_players(tid))
-                ranked = sorted(squad, key=_value, reverse=True)
+                ranked = sorted(squad, key=_value, reverse=True) if any(_value(p) for p in squad) else []
                 rank = {str(p.get("id")): i + 1 for i, p in enumerate(ranked)}
                 names = {str(p.get("id")): p.get("name") for p in squad}
-                for pid, why in out_ids.items():
-                    r = rank.get(pid)
-                    tc.absent.append({"name": names.get(pid, pid), "reason": why,
-                                      "key": bool(r and r <= KEY_RANK), "rank": r})
-                if lineup and lineup.get("confirmed") and starters:
-                    for p in ranked[:3]:
-                        pid = str(p.get("id"))
-                        if pid not in starters and pid not in out_ids:
-                            tc.benched_keys.append(p.get("name", pid))
-        except (StatsApiError, BudgetExhausted) as e:
-            tc.errors.append(f"injuries/squad unavailable ({getattr(e, 'code', '') or e})")
+            except (StatsApiError, BudgetExhausted) as e:
+                tc.errors.append(f"squad unavailable ({getattr(e, 'code', '') or e})")
+        for pid, why in out_ids.items():
+            r = rank.get(pid)
+            tc.absent.append({"name": names.get(pid) or pid, "reason": why, "key": bool(r and r <= KEY_RANK), "rank": r})
+        if lineup and lineup.get("confirmed") and starters and lineup.get("type") != "predicted":
+            for p in ranked[:3]:
+                pid = str(p.get("id"))
+                if pid not in starters and pid not in out_ids:
+                    tc.benched_keys.append(p.get("name", pid))
     return ctx
 
 

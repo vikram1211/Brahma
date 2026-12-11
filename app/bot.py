@@ -244,8 +244,9 @@ class Bot:
                 best = max(lob.prices[k].items(), key=lambda kv: kv[1])
             label = scanner.pretty_selection(k, m.home, m.away)
             if best:
-                ev = priced.ev(k, best[1])[0]
-                rows.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f}) | {best[1]:.2f} {e(best[0])} → EV {ev*100:+.1f}%")
+                ev = priced.ev(k, scanner.effective_odds(best[0], best[1], self.s))[0]
+                comm = " (after commission)" if "exchange" in best[0].lower() else ""
+                rows.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f}) | {best[1]:.2f} {e(best[0])} → EV {ev*100:+.1f}%{comm}")
             else:
                 rows.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f})")
         lines.append("<b>Prices</b>\n" + "\n".join(rows))
