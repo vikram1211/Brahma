@@ -15,7 +15,10 @@ from .alerts import Notifier
 from .config import Settings
 from .engine import Engine
 from .free import espn as E
-from .free.footballdata import FootballData, previous_seasons
+import zlib
+
+from .apifootball import Fixture
+from .free.footballdata import DIV_NAMES, FootballData, previous_seasons
 from .free.names import match_fixture
 from .model.dixon_coles import LeagueModel
 from .store import Store
@@ -37,6 +40,7 @@ class FreeEngine(Engine):
         self.models: dict[str, tuple[date, LeagueModel | None]] = {}
         # DraftKings live spreads/totals settle on the full-match score
         self.s.live_ah_rest_of_match = False
+        self.espn_off_until: datetime | None = None   # back off when ESPN refuses every request
 
     # ------------------------------------------------------------ model
     def model_for(self, slug: str) -> LeagueModel | None:
@@ -93,6 +97,7 @@ class FreeEngine(Engine):
         m = match_fixture(ev.fixture.home, ev.fixture.away, same_day)
         if not m:
             return 0
+        m.matched = True
         books = set()
         for key, prices in m.odds.prices.items():
             for book, o in prices.items():
@@ -124,12 +129,16 @@ class FreeEngine(Engine):
             now = datetime.now(timezone.utc)
             horizon = now + timedelta(hours=self.s.prematch_window_hours)
             total = 0
-            for slug in self.s.espn_leagues:
+            espn_ok = espn_fail = 0
+            espn_on = not (self.espn_off_until and now < self.espn_off_until)
+            for slug in (self.s.espn_leagues if espn_on else []):
                 seen = set()
                 for d in self._dates():
                     try:
                         events = self.espn.scoreboard(slug, d)
+                        espn_ok += 1
                     except Exception as e:  # noqa: BLE001
+                        espn_fail += 1
                         log.warning("ESPN %s %s failed: %s", slug, d, e)
                         continue
                     for ev in events:
@@ -173,6 +182,43 @@ class FreeEngine(Engine):
                                       "fd_books": extra_books,
                                       "best": [asdict(c) for c in cands[:3]],
                                       "insights": [asdict(i) for i in picks]})
+            if espn_on and espn_fail and not espn_ok:
+                self.espn_off_until = now + timedelta(hours=6)
+                log.warning("ESPN refused every request: using football-data only for 6 hours")
+            # fallback: football-data fixtures that ESPN didn't give us (ESPN unavailable, or league not on ESPN)
+            for f in fd_fx:
+                if f.matched:
+                    continue
+                try:
+                    ko = datetime.fromisoformat(f.kickoff)
+                except ValueError:
+                    continue
+                if not (now <= ko <= horizon):
+                    continue
+                total += 1
+                n_fx += 1
+                fid = zlib.crc32(f"{f.div}|{f.kickoff[:10]}|{f.home}|{f.away}".encode()) & 0x7FFFFFFF
+                fx = Fixture(id=fid, kickoff=f.kickoff, status="NS", minute=None, league_id=0,
+                             league=DIV_NAMES.get(f.div, f.div), country="", season=None, home_id=0, home=f.home,
+                             away_id=0, away=f.away, home_goals=0, away_goals=0)
+                xg, cands = scanner.prematch_candidates(fx, f.odds, self.s)
+                fair, _ = scanner.fair_probabilities(f.odds, self.s.sharp_bookmakers)
+                if xg:
+                    self.store.save_fixture_xg(fx.id, fx.label, fx.league, fx.kickoff, fx.status, *xg)
+                for sel in self.store.alerted_selections(fx.id):
+                    best = max(f.odds.prices.get(sel, {}).values(), default=None)
+                    self.store.update_closing(fx.id, sel, best, round(1 / fair[sel], 3) if sel in fair else None)
+                n_c += len(cands)
+                n_a += self._emit(cands)
+                picks = []
+                if self.s.insights_enabled and xg:
+                    prev = self.store.swap_fair(fx.id, fair)
+                    picks = ins.prematch_insights(fx, f.odds, xg, fair, prev, self.s)
+                    found += picks
+                board.append({"fixture_id": fx.id, "match": fx.label, "league": fx.league, "kickoff": fx.kickoff,
+                              "xg": xg, "model_xg": None, "books": len({b for v in f.odds.prices.values() for b in v}),
+                              "fd_books": None, "source": "football-data only",
+                              "best": [asdict(c) for c in cands[:3]], "insights": [asdict(i) for i in picks]})
             self.kickoffs = kickoffs
             n_i = self._emit_insights(found)
             board.sort(key=lambda r: r["kickoff"])

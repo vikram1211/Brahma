@@ -33,6 +33,14 @@ BOOKS_OU = {"B365": "Bet365", "P": "Pinnacle", "BFE": "Betfair Exchange", "Max":
 BOOKS_AH = {"B365": "Bet365", "P": "Pinnacle", "BFE": "Betfair Exchange", "Max": "Best price (market max)"}
 SHARP = ("pinnacle", "betfair exchange")
 
+DIV_NAMES = {
+    "E0": "Premier League", "E1": "Championship", "E2": "League One", "E3": "League Two", "EC": "National League",
+    "SC0": "Scottish Premiership", "SC1": "Scottish Championship", "SC2": "Scottish League One", "SC3": "Scottish League Two",
+    "D1": "Bundesliga", "D2": "2. Bundesliga", "I1": "Serie A", "I2": "Serie B", "SP1": "La Liga", "SP2": "La Liga 2",
+    "F1": "Ligue 1", "F2": "Ligue 2", "N1": "Eredivisie", "B1": "Belgian Pro League", "P1": "Primeira Liga",
+    "T1": "Super Lig", "G1": "Greek Super League",
+}
+
 
 def season_code(d: datetime | None = None) -> str:
     d = d or datetime.now(timezone.utc)
@@ -108,6 +116,7 @@ class FdFixture:
     home: str
     away: str
     odds: OddsBook
+    matched: bool = False  # set when joined to an ESPN event
 
 
 class FootballData:

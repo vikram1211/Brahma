@@ -148,3 +148,25 @@ def test_free_engine_live(tmp_path):
     assert r["error"] is None and r["fixtures"] == 1
     live = eng.store.get_latest("live")["data"][0]
     assert live["minute"] == 22 and live["live_xg"] is not None
+
+
+def test_football_data_fallback_when_espn_unavailable(tmp_path):
+    s = settings(database_path=str(tmp_path / "b.db"), cache_dir=str(tmp_path / "c"), espn_leagues=["eng.1"],
+                 prematch_window_hours=72)
+    ok = transport()
+
+    def handler(req):
+        if "espn.com" in str(req.url):
+            return httpx.Response(503, text="unavailable")
+        return ok.handle_request(req)
+    tr = httpx.MockTransport(handler)
+    eng = FreeEngine(s, Store(s.database_path), Notifier(s), espn=E.Espn(cache_dir=str(tmp_path / "c/e"), transport=tr),
+                     fd=FootballData(cache_dir=str(tmp_path / "c/f"), transport=tr))
+    r = eng.scan_prematch()
+    assert r["error"] is None and r["fixtures"] == 1
+    b = eng.store.get_latest("today")["data"]["priced"][0]
+    assert b["source"] == "football-data only" and b["match"] == "Fulham v Brentford" and b["league"] == "Premier League"
+    assert any("Fulham to win @ 3.35" in m for m in eng.notifier.sent)
+    calls = eng.espn.calls
+    eng.scan_prematch()
+    assert eng.espn.calls == calls  # backed off after ESPN refused everything
