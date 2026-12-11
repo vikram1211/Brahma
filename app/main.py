@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import html
 import logging
 import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from .alerts import Notifier
 from .apifootball import ApiFootball
@@ -45,7 +46,7 @@ if settings.statsapi_key:
     import os as _os
     stats_api = StatsApi(settings.statsapi_key, reserve=settings.statsapi_reserve,
                          debug_dir=_os.path.join(_os.path.dirname(settings.database_path) or ".", "statsapi_debug"))
-    bot = Bot(settings, stats_api, store, notifier.send)
+    bot = Bot(settings, stats_api, store, notifier.send, prophecy=lambda: prophecy_now())
     if settings.telegram_bot_token and settings.telegram_chat_id:
         poller = TelegramPoller(settings.telegram_bot_token, settings.telegram_chat_id, bot)
 
@@ -75,6 +76,25 @@ async def live_loop():
         await asyncio.sleep(settings.live_poll_seconds)
 
 
+async def prophecy_loop():
+    from . import prophecy
+    while True:
+        await asyncio.sleep(prophecy.seconds_until(settings.prophecy_time, settings.timezone))
+        try:
+            await _run(engine.scan_prematch)
+            notifier.send(prophecy.build(store, settings))
+        except Exception:  # noqa: BLE001
+            log.exception("prophecy failed")
+
+
+def prophecy_now() -> str:
+    """For /prophecy: refresh the free board if it is older than an hour, then build the message."""
+    from . import prophecy
+    if store.cache_get("today", 1) is None:
+        engine.scan_prematch()
+    return prophecy.build(store, settings)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     tasks = []
@@ -82,6 +102,8 @@ async def lifespan(_app: FastAPI):
         log.warning("API_FOOTBALL_KEY is not set: scanners are disabled")
     elif settings.scheduler_enabled:
         tasks = [asyncio.create_task(prematch_loop()), asyncio.create_task(live_loop())]
+        if settings.prophecy_enabled and notifier.enabled:
+            tasks.append(asyncio.create_task(prophecy_loop()))
         if notifier.enabled:
             notifier.send("✅ Brahma started (" + ("free data: ESPN + football-data.co.uk"
                           if api is None else "API-Football") + "). Scanning today's fixtures and live games.")
@@ -101,6 +123,19 @@ app = FastAPI(title="Brahma: football value & in-play analysis", lifespan=lifesp
 def _auth(token: str | None):
     if settings.dashboard_token and token != settings.dashboard_token:
         raise HTTPException(status_code=401, detail="add ?token=<DASHBOARD_TOKEN>")
+
+
+_ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+
+
+@app.get("/logo.svg")
+def logo():
+    return FileResponse(os.path.join(_ASSETS, "brahma-logo.svg"), media_type="image/svg+xml")
+
+
+@app.get("/favicon.png")
+def favicon():
+    return FileResponse(os.path.join(_ASSETS, "favicon.png"), media_type="image/png")
 
 
 @app.get("/health")
@@ -196,12 +231,20 @@ def test_alert(token: str | None = Query(None)):
 
 # ------------------------------------------------------------------ dashboard
 CSS = """
-body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#0f1115;color:#e6e6e6}
-h1{font-size:20px;margin:0 0 4px} h2{font-size:16px;margin:24px 0 8px;color:#9ecbff}
-.muted{color:#8a8f98;font-size:13px} table{border-collapse:collapse;width:100%;font-size:13px}
-td,th{padding:6px 8px;border-bottom:1px solid #23262d;text-align:left;vertical-align:top}
-th{color:#8a8f98;font-weight:500} .v{color:#4ade80;font-weight:600} .c{color:#fbbf24}
-.wrap{overflow-x:auto}
+:root{--gold:#e3c06e;--gold2:#b8913f;--ink:#efe6d2;--muted:#9a93b5;--line:rgba(227,192,110,.18)}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:20px 16px 40px;color:var(--ink);
+  background:radial-gradient(1200px 700px at 50% -10%,#2a1f5c 0%,#140f33 45%,#07061a 100%) fixed;min-height:100vh}
+header{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+header img{width:56px;height:56px;filter:drop-shadow(0 0 12px rgba(227,192,110,.35))}
+h1{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;font-size:34px;letter-spacing:.06em;margin:0;color:var(--gold)}
+.tag{font-family:Georgia,serif;font-style:italic;color:var(--muted);font-size:14px}
+h2{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;font-size:22px;margin:30px 0 8px;color:var(--gold);
+  border-bottom:1px solid var(--line);padding-bottom:4px}
+h2 small{font-family:system-ui,sans-serif;font-size:12px;color:var(--muted);font-weight:400;margin-left:8px}
+.muted{color:var(--muted);font-size:13px} table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:500} .v{color:#9be7a8;font-weight:600} .c{color:#f3c56b}
+tr:hover td{background:rgba(227,192,110,.04)} .wrap{overflow-x:auto}
 """
 
 
@@ -262,12 +305,14 @@ def dashboard(token: str | None = Query(None)):
     left = (f"API requests left today: {_remaining() if _remaining() is not None else '?'}"
             if api is not None else "source: ESPN + football-data.co.uk (free)")
     return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
-<meta http-equiv=refresh content=60><title>Brahma</title><style>{CSS}</style></head><body>
-<h1>Brahma</h1><div class=muted>football value alerts · in-play analysis</div>
+<meta http-equiv=refresh content=60><title>Brahma</title><link rel=icon href="/favicon.png">
+<link rel=preconnect href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&display=swap" rel=stylesheet>
+<style>{CSS}</style></head><body>
+<header><img src="/logo.svg" alt=""><div><h1>BRAHMA</h1><div class=tag>four faces on every match: market, battle, omens, memory</div></div></header>
 <div class=muted>{left} · live updated {e(str(live['ts']))} · today updated {e(str(today['ts']))}</div>
-<h2>Live</h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
-<h2>Today ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</h2>
+<h2>⚔️ Yuddha <small>matches in play</small></h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
+<h2>🌕 Artha <small>today's market ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</small></h2>
 <div class=wrap><table><tr><th>KO</th><th>Match</th><th>xG</th><th>Books</th><th>Best edges</th></tr>{rows_today}</table></div>
-<h2>Worth a look (not value: EV is your expected return)</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Kind</th><th>Match</th><th>Selection</th><th>Chance</th><th>Odds</th><th>EV</th><th>Why</th></tr>{rows_picks}</table></div>
-<h2>Recent value alerts</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Mode</th><th>Match</th><th>Selection</th><th>Odds</th><th>EV</th><th>Stake</th><th>CLV</th></tr>{rows_alerts}</table></div>
+<h2>🔮 Worth a look <small>not value: EV is your expected return</small></h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Kind</th><th>Match</th><th>Selection</th><th>Chance</th><th>Odds</th><th>EV</th><th>Why</th></tr>{rows_picks}</table></div>
+<h2>🪷 Visions <small>value alerts sent, with closing-line value</small></h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Mode</th><th>Match</th><th>Selection</th><th>Odds</th><th>EV</th><th>Stake</th><th>CLV</th></tr>{rows_alerts}</table></div>
 </body></html>"""

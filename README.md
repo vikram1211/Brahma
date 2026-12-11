@@ -1,6 +1,22 @@
+<p align="center"><img src="assets/brahma-logo.svg" width="140" alt="Brahma"></p>
+
 # Brahma
 
 **Football value alerts and in-play analysis.**
+
+Brahma is shown with four faces looking in four directions. This system looks at every match the same way:
+
+| Face | Sanskrit | What it watches |
+|---|---|---|
+| 🌕 | **Artha** · the market | pre-match and live odds, fair prices, value |
+| ⚔️ | **Yuddha** · the battle | live xG, shots, big chances, pressure, goals still to come |
+| 🔮 | **Shakuna** · the omens | lineups, injuries, suspensions, key players left out (`/analyze N full`) |
+| 📜 | **Smriti** · memory | season form and xG compared with what the odds assume (`/analyze N full`) |
+| 🪷 | **Brahma's vision** | the verdict and the **Brahma Score** |
+
+**The Brahma Score (0–100)** sums up how strongly the edge and the faces point the same way: base 50, edge ±40, battle ±10, omens ±20, clarity of data. Stages: 🪷 Dormant < 40 ≤ Stirring < 60 ≤ Awakened < 80 ≤ Radiant. It is a measure of **conviction, not a probability**, and it has not been backtested. It is capped at 65 when only the market has spoken, at 79 when two faces are silent, and at 35 when the edge looks too good to be true (CHECK).
+
+**The morning prophecy** arrives on Telegram every day at `PROPHECY_TIME` (default 09:30, your `TIMEZONE`), and on demand with `/prophecy`. It lists value the market left open (with scores), the most likely outcomes, prices to watch, and market moves, all from the free data, so it costs no TheStatsAPI requests.
 
 A small service that:
 
@@ -80,6 +96,7 @@ TheStatsAPI is **never polled automatically**: each command spends requests only
 | `/live` | matches in play now, numbered; 💹 = live odds available | 1 |
 | `/analyze 2` or `/analyze 1 3` | in-play analysis: minute, score, stats, xG (or a shots-based estimate), the model's remaining-goals forecast, probabilities and fair odds vs live prices, value / CHECK flags, pressure and late-goals insights | 2–3 per match (pre-match odds are cached after the first time) |
 | `/analyze 2 full` | everything above **plus a second opinion**: lineups (formation, confirmed or predicted), injuries and suspensions with ⭐ key players (top-5 squad market value), top players left out of a confirmed XI, league position, form, season xG for/against. **Flags** where these disagree with the odds (e.g. season xG says a team should create 0.4 more than the price implies, or a key player is out) | +7 the first time; squads cached 7 days, stats and injuries 6 h, lineups 20 min, so a repeat costs ~2 |
+| `/prophecy` | Brahma's view of the next 24 hours (free data) | 0 |
 | `/usage` | requests left, from the last response headers | 0 |
 
 The second opinion is **shown, not priced in**: an unproven signal mixed into the price made the backtest worse. Every `full` analysis is logged (`GET /api/second-opinions?token=…`) with the market's and the season-form xG and the flags, so after a few weeks you can check whether the flags really point to mistakes in the odds.

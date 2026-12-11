@@ -183,3 +183,43 @@ def format_context(ctx: Context, market_xg: tuple[float, float] | None) -> str:
     else:
         lines.append("✅ No disagreement found: the odds look consistent with form, lineups and absences.")
     return "\n".join(lines)
+
+
+def format_omens(ctx: Context) -> list[str]:
+    """Shakuna: lineups, absences, players left out."""
+    e = html.escape
+    out = []
+    if ctx.lineup_type:
+        out.append(f"Lineups {e(str(ctx.lineup_type))}{' ✅ confirmed' if ctx.lineup_confirmed else ''}"
+                   + (f" · {e(ctx.home.formation or '?')} v {e(ctx.away.formation or '?')}"
+                      if ctx.home.formation or ctx.away.formation else ""))
+    for tc in (ctx.home, ctx.away):
+        if tc.absent:
+            out.append(f"{e(tc.name)} without: " + ", ".join(
+                f"{e(str(x['name']))}{' ⭐' if x['key'] else ''} – {e(x['reason'])}" for x in tc.absent[:6]))
+        if tc.benched_keys:
+            out.append(f"{e(tc.name)} leave out top-value: " + ", ".join(e(n) for n in tc.benched_keys))
+        out += [f"<i>{e(err)}</i>" for err in tc.errors if "injur" in err or "squad" in err or "lineup" in err]
+    if not out:
+        out.append("No absences or surprises seen.")
+    return out
+
+
+def format_memory(ctx: Context, market_xg: tuple[float, float] | None) -> list[str]:
+    """Smriti: league position, form and season xG against what the odds assume."""
+    e = html.escape
+    out = []
+    for tc in (ctx.home, ctx.away):
+        s = tc.season or {}
+        bits = []
+        if s.get("position"):
+            bits.append(f"#{s['position']}")
+        if s.get("form"):
+            bits.append(f"form {s['form'][:5]}")
+        if tc.xg_for_pg is not None:
+            bits.append(f"xG {tc.xg_for_pg:.2f} for / {tc.xg_against_pg:.2f} against per game")
+        out.append(f"{e(tc.name)}: " + (e(" · ".join(bits)) if bits else "no season data"))
+    if market_xg and ctx.alt_xg:
+        out.append(f"Odds expected {market_xg[0]:.2f}–{market_xg[1]:.2f}; season form says "
+                   f"{ctx.alt_xg[0]:.2f}–{ctx.alt_xg[1]:.2f}")
+    return out

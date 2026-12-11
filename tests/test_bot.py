@@ -93,7 +93,7 @@ def test_live_then_analyze_spends_requests_economically(tmp_path):
     assert "Al Ittihad v Al Ahli" in out and "💹" in out and "requests left" in out
     n_list = len(calls)  # list + one-off competition names
     rep = bot.handle("/analyze 1")
-    assert "63'" in rep and "Verdict" in rep and "Prices" in rep
+    assert "63'" in rep and "Brahma's vision" in rep and "Artha" in rep and "Brahma Score" in rep
     assert "Al Ahli to win" in rep
     assert len(calls) - n_list == 3  # live-stats + pre-match odds + live odds
     bot.handle("/analyze 1")
@@ -172,9 +172,10 @@ def test_real_responses_parse_and_analyze(tmp_path):
     bot.handle("/live")
     idx = [i for i, m in enumerate(bot.last_list, 1) if m.id == mid][0]
     rep = bot.handle(f"/analyze {idx}")
-    assert "1-1" in rep and "Prices" in rep and "Verdict" in rep
-    assert "xG 0.65–0.78" in rep and "dangerous attacks" in rep
-    assert "Both teams to score" not in rep.split("<b>Prices</b>")[1].split("<b>Verdict</b>")[0]  # settled at 1-1
+    assert "1-1" in rep and "Artha" in rep and "Yuddha" in rep and "Brahma Score" in rep
+    assert "expected goals 0.65–0.78" in rep and "dangerous attacks" in rep
+    assert "Both teams to score" not in rep.split("<b>Artha</b>")[1].split("<b>Yuddha</b>")[0]  # settled at 1-1
+    assert "sleeping" in rep  # omens and memory only wake on full
 
 
 # ------------------------------------------------------------------ /analyze N full (second opinion)
@@ -237,7 +238,7 @@ def test_analyze_full_flags_and_caches(tmp_path):
         rep = bot.handle("/analyze 1 full")
     finally:
         LIVE_LIST["data"][0].pop("season_id", None)
-    assert "Second opinion" in rep and "4-3-3" in rep
+    assert "Shakuna" in rep and "Smriti" in rep and "4-3-3" in rep and "sleeping" not in rep
     assert "Al Ahli missing key player(s): A1 (injured: hamstring)" in rep
     assert "A15" in rep  # suspended (not key) still listed
     assert "Al Ittihad top-value player(s) not starting: H1" in rep
@@ -271,3 +272,25 @@ def test_squad_request_has_no_query_params(tmp_path):
     tr = httpx.MockTransport(lambda req: (seen.append(str(req.url)), httpx.Response(200, json={"data": []}))[1])
     StatsApi("k", debug_dir=str(tmp_path), transport=tr).team_players("tm_1")
     assert seen[0].endswith("/football/teams/tm_1/players")
+
+
+def test_brahma_score():
+    from app import mystic
+    strong = mystic.brahma_score("home", 0.08, "VALUE", xg_live=(1.6, 0.4), goals=(0, 0), xg_is_proxy=False,
+                                 prematch_estimated=False, home="H", away="A",
+                                 omen_flags=["A missing key player(s): X (injured)"])
+    weak = mystic.brahma_score("home", -0.04, "-", xg_live=(0.3, 1.5), goals=(0, 0), xg_is_proxy=True,
+                               prematch_estimated=True, home="H", away="A")
+    sus = mystic.brahma_score("home", 0.25, "CHECK", xg_live=(1.6, 0.4), goals=(0, 0), xg_is_proxy=False,
+                              prematch_estimated=False, home="H", away="A")
+    assert strong.value >= 80 and strong.stage[0] == "Radiant" and strong.petals.count("🪷") >= 4
+    assert weak.value < 40 and weak.stage[0] == "Dormant"
+    assert sus.value <= 35 and "capped" in mystic.format_score(sus)
+    assert "not a probability" in mystic.format_score(strong)
+
+
+def test_score_needs_faces_to_be_radiant():
+    from app import mystic
+    alone = mystic.brahma_score("home", 0.09, "VALUE", xg_live=None, goals=(0, 0), xg_is_proxy=False,
+                                prematch_estimated=False, home="H", away="A")
+    assert alone.value == 65 and "only the market has spoken" in mystic.format_score(alone)

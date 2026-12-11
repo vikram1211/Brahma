@@ -170,3 +170,14 @@ def test_football_data_fallback_when_espn_unavailable(tmp_path):
     calls = eng.espn.calls
     eng.scan_prematch()
     assert eng.espn.calls == calls  # backed off after ESPN refused everything
+
+
+def test_prophecy_from_free_board(tmp_path):
+    from app import prophecy
+    eng, s = make(tmp_path, pick_min_prob=0.4)
+    eng.scan_prematch()
+    msg = prophecy.build(eng.store, s, hours=72)
+    assert "Brahma's prophecy" in msg and "Value the market left open" in msg
+    assert "Fulham to win @ 3.35" in msg and "🪷" in msg
+    assert prophecy.seconds_until("09:30", "Asia/Kolkata",
+                                  datetime(2026, 12, 12, 3, 0, tzinfo=timezone.utc)) == 60 * 60

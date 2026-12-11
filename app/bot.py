@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import context as ctxmod
+from . import mystic
 from . import insights as ins
 from . import pricing, scanner
 from .apifootball import Fixture
@@ -39,8 +40,9 @@ def _int_id(match_id: str) -> int:
 
 
 class Bot:
-    def __init__(self, s: Settings, api: StatsApi, store: Store, send):
+    def __init__(self, s: Settings, api: StatsApi, store: Store, send, prophecy=None):
         self.s, self.api, self.store, self.send = s, api, store, send
+        self.prophecy = prophecy
         self.tz = ZoneInfo(s.timezone)
         self.last_list: list[SMatch] = []
         self.comp_names: dict[str, str] | None = None
@@ -82,6 +84,8 @@ class Bot:
                     return self.help()
                 if cmd == "/usage":
                     return self._usage_line()
+                if cmd == "/prophecy":
+                    return self.prophecy() if self.prophecy else "The prophecy is not available here."
                 if cmd == "/today":
                     return self.today()
                 if cmd == "/live":
@@ -98,6 +102,7 @@ class Bot:
 
     def help(self) -> str:
         return ("<b>Brahma: commands</b>\n"
+                "/prophecy: Brahma's view of today's matches (free, no requests)\n"
                 "/today: today's matches (1 request)\n"
                 "/live: matches in play now, numbered (1 request)\n"
                 "/analyze 2: analyse match #2 from the last list (2–3 requests each, max 5 per command)\n"
@@ -159,7 +164,7 @@ class Bot:
             if not 1 <= n <= len(self.last_list):
                 out.append(f"#{n}: not in the last list ({len(self.last_list)} matches).")
                 continue
-            out.append(self.analyze_match(self.last_list[n - 1], full=full))
+            out.append(self.analyze_match(self.last_list[n - 1], full=full, idx=n))
         return "\n\n".join(out) + "\n\n" + self._usage_line()
 
     # ------------------------------------------------------------ analysis
@@ -183,7 +188,7 @@ class Bot:
         self.store.save_fixture_xg(fid, m.label, str(m.competition_id), m.utc_date, "pre", hx, ax)
         return (hx, ax), f"pre-match xG from closing odds ({src.get('home', '?')})"
 
-    def analyze_match(self, m: SMatch, full: bool = False) -> str:
+    def analyze_match(self, m: SMatch, full: bool = False, idx: int | None = None) -> str:
         e = html.escape
         try:
             state = parse_live_stats(self.api.live_stats(m.id))
@@ -209,72 +214,103 @@ class Bot:
                      red_home=state.live.red_home or 0, red_away=state.live.red_away or 0)
         priced, notes = scanner.live_price(fx, state.live, xg)
 
+        tot = state.home_goals + state.away_goals
         lines = [f"<b>🔴 {e(m.label)}: {state.home_goals}-{state.away_goals}, {minute}'</b>"
                  + (f"\n{e(fx.league)}" if fx.league else "")]
-        # stats
-        show = []
-        order = ["expected_goals", "total_shots", "shots_on_target", "big_chances", "dangerous_attacks",
-                 "ball_possession", "corner_kicks", "red_cards"]
-        items = sorted(state.stats.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)
-        for k, (h, a) in items:
-            if h is None or (k not in order and len(show) >= 6):
-                continue
-            nice = k.replace("_", " ")
-            fmt = (lambda v: f"{v:.0f}%" if "possession" in k else (f"{v:.2f}" if v % 1 else f"{v:.0f}"))
-            show.append(f"{nice}: {fmt(h)}–{fmt(a)}")
-        if show:
-            lines.append("📊 " + " · ".join(show[:10]))
-        if state.live.xg_home is not None:
-            tag = " (estimated from shots)" if state.live.xg_is_proxy else ""
-            lines.append(f"xG {state.live.xg_home:.2f}–{state.live.xg_away:.2f}{tag}")
-        lines.append(f"🧮 Model: {xg_src}{' (default, low confidence)' if estimate else ''} → "
-                     f"{xg[0]:.2f}–{xg[1]:.2f}; still to come {priced.rem_home:.2f}–{priced.rem_away:.2f} goals")
 
-        # probabilities vs live prices
-        tot = state.home_goals + state.away_goals
+        # 🌕 Artha: the market
+        artha = [f"Before kick-off the odds saw {xg[0]:.2f}–{xg[1]:.2f} expected goals"
+                 f" ({e(xg_src)}{', default guess: low confidence' if estimate else ''})"]
         keys = ["home", "draw", "away", f"over{tot + 0.5:g}", f"under{tot + 0.5:g}",
                 f"over{tot + 1.5:g}", f"under{tot + 1.5:g}", "btts_yes", "btts_no"]
-        rows = []
+        best_row = None  # (ev, key, odds, book)
         for k in keys:
             p = priced.prob(k)
             if p is None or p < 0.005 or p > 0.995:
                 continue  # already settled (e.g. BTTS once both teams have scored)
-            best = None
-            if lob and lob.prices.get(k):
-                best = max(lob.prices[k].items(), key=lambda kv: kv[1])
+            best = max(lob.prices[k].items(), key=lambda kv: kv[1]) if lob and lob.prices.get(k) else None
             label = scanner.pretty_selection(k, m.home, m.away)
             if best:
                 ev = priced.ev(k, scanner.effective_odds(best[0], best[1], self.s))[0]
                 comm = " (after commission)" if "exchange" in best[0].lower() else ""
-                rows.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f}) | {best[1]:.2f} {e(best[0])} → EV {ev*100:+.1f}%{comm}")
+                artha.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f}) | {best[1]:.2f} {e(best[0])} "
+                             f"→ EV {ev*100:+.1f}%{comm}")
+                if best_row is None or ev > best_row[0]:
+                    best_row = (ev, k, best[1], best[0])
             else:
-                rows.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f})")
-        lines.append("<b>Prices</b>\n" + "\n".join(rows))
+                artha.append(f"• {e(label)}: {p*100:.0f}% (fair {1/p:.2f})")
+        if not lob:
+            artha.append("<i>no live odds: probabilities only</i>")
+        lines.append(mystic.FACE["artha"] + "\n" + "\n".join(artha))
 
-        # value + insights
-        verdict = []
-        if lob:
-            cands = scanner.live_candidates(fx, state.live, lob, xg, self.s, xg_is_estimate=estimate)
-            for c in cands[:3]:
-                tag = "✅ VALUE" if c.flag == "VALUE" else "⚠️ CHECK (edge too big, verify the price)"
-                stake = f", stake {c.stake_pct:.2f}% of bankroll" if c.flag == "VALUE" else ""
-                verdict.append(f"{tag}: {e(scanner.pretty_selection(c.selection, m.home, m.away))} @ {c.odds:.2f} "
-                               f"({e(c.bookmaker)}), EV {c.ev*100:+.1f}%{stake}")
-        for i in ins.live_insights(fx, state.live, lob or scanner.OddsBook(0), priced, self.s):
-            verdict.append(f"🔎 {e(i.reason)}: <b>{e(i.label)}</b> {i.prob*100:.0f}%"
-                           + (f" @ {i.odds:.2f}, EV {i.ev*100:+.1f}%" if i.odds else ""))
-        if not verdict:
-            verdict.append("No value at the current prices." if lob else "No live odds: probabilities only.")
-        lines.append("<b>Verdict</b>\n" + "\n".join(verdict))
-        if notes:
-            lines.append("<i>" + e("; ".join(notes)) + "</i>")
+        # ⚔️ Yuddha: the battle
+        yuddha = []
+        order = ["expected_goals", "total_shots", "shots_on_target", "big_chances", "dangerous_attacks",
+                 "ball_possession", "corner_kicks", "red_cards"]
+        show = []
+        for k, (h, a) in sorted(state.stats.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99):
+            if h is None or (k not in order and len(show) >= 6):
+                continue
+            fmt = (lambda v: f"{v:.0f}%" if "possession" in k else (f"{v:.2f}" if v % 1 else f"{v:.0f}"))
+            show.append(f"{k.replace('_', ' ')} {fmt(h)}–{fmt(a)}")
+        if show:
+            yuddha.append(" · ".join(show[:8]))
+        if state.live.xg_is_proxy and state.live.xg_home is not None:
+            yuddha.append(f"xG estimated from shots: {state.live.xg_home:.2f}–{state.live.xg_away:.2f}")
+        yuddha.append(f"Still to come: {priced.rem_home:.2f}–{priced.rem_away:.2f} goals")
+        live_ins = ins.live_insights(fx, state.live, lob or scanner.OddsBook(0), priced, self.s)
+        for i in live_ins:
+            yuddha.append(f"🔥 {e(i.reason)}")
+        lines.append(mystic.FACE["yuddha"] + "\n" + "\n".join(yuddha))
+
+        # 🔮 Shakuna and 📜 Smriti: only awake on /analyze N full
+        ctx = None
+        market_xg = None if estimate else xg
         if full:
-            market_xg = None if estimate else xg
             ctx = ctxmod.compare(ctxmod.gather(self.api, self.store, m), market_xg)
-            lines.append(ctxmod.format_context(ctx, market_xg))
             self.store.log_second_opinion(m.id, m.label, minute, f"{state.home_goals}-{state.away_goals}",
                                           market_xg, ctx.alt_xg, ctx.flags)
-        return "\n".join(lines)
+            lines.append(mystic.FACE["shakuna"] + "\n" + "\n".join(ctxmod.format_omens(ctx)))
+            lines.append(mystic.FACE["smriti"] + "\n" + "\n".join(ctxmod.format_memory(ctx, market_xg)))
+        else:
+            hint = mystic.SLEEPING.format(n=idx or "N")
+            lines.append(mystic.FACE["shakuna"] + " · " + hint)
+            lines.append(mystic.FACE["smriti"] + " · " + hint)
+
+        # 🪷 Brahma's vision
+        vision = []
+        cands = scanner.live_candidates(fx, state.live, lob, xg, self.s, xg_is_estimate=estimate) if lob else []
+        top = None
+        if cands:
+            c = cands[0]
+            top = (c.selection, c.ev, c.flag, c.odds, c.bookmaker)
+        elif best_row:
+            top = (best_row[1], best_row[0], "-", best_row[2], best_row[3])
+        if top:
+            sel, ev, flag, odds, book = top
+            sc = mystic.brahma_score(
+                sel, ev, flag, xg_live=(state.live.xg_home, state.live.xg_away),
+                goals=(state.home_goals, state.away_goals), xg_is_proxy=state.live.xg_is_proxy,
+                prematch_estimated=estimate, home=m.home, away=m.away, omen_flags=ctx.flags if ctx else None)
+            label = e(scanner.pretty_selection(sel, m.home, m.away))
+            if flag == "VALUE":
+                stake = cands[0].stake_pct
+                vision.append(f"✅ <b>{label} @ {odds:.2f}</b> ({e(book)}), EV {ev*100:+.1f}%, "
+                              f"stake {stake:.2f}% of bankroll")
+            elif flag == "CHECK":
+                vision.append(f"⚠️ {label} @ {odds:.2f} ({e(book)}) shows EV {ev*100:+.1f}%: too good, verify the price first")
+            else:
+                vision.append(f"No value. Closest: {label} @ {odds:.2f} ({e(book)}), EV {ev*100:+.1f}%")
+            vision.append(mystic.format_score(sc))
+            for c in cands[1:3]:
+                vision.append(f"also {c.flag.lower()}: {e(scanner.pretty_selection(c.selection, m.home, m.away))} "
+                              f"@ {c.odds:.2f}, EV {c.ev*100:+.1f}%")
+        else:
+            vision.append("No live prices to judge against: probabilities only.")
+        if ctx and ctx.flags:
+            vision.append("<b>The omens warn</b>\n" + "\n".join(f"• {e(f)}" for f in ctx.flags))
+        lines.append(mystic.FACE["vision"] + "\n" + "\n".join(vision))
+        return "\n\n".join(lines)
 
 
 # ------------------------------------------------------------------ Telegram long polling
@@ -324,6 +360,7 @@ class TelegramPoller:
                 {"command": "today", "description": "Today's matches (1 request)"},
                 {"command": "live", "description": "Matches in play now (1 request)"},
                 {"command": "analyze", "description": "Analyse match N from the last list"},
+                {"command": "prophecy", "description": "Brahma's view of today (free)"},
                 {"command": "usage", "description": "Requests left"},
                 {"command": "help", "description": "Help"},
             ])

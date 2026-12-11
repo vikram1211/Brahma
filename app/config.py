@@ -83,6 +83,10 @@ class Settings:
     pressure_xg_gap: float = field(default_factory=lambda: _f("PRESSURE_XG_GAP", 0.8))
     late_goals_xg_gap: float = field(default_factory=lambda: _f("LATE_GOALS_XG_GAP", 1.0))
 
+    # --- morning prophecy (free data only)
+    prophecy_enabled: bool = field(default_factory=lambda: _b("PROPHECY_ENABLED", True))
+    prophecy_time: str = field(default_factory=lambda: os.getenv("PROPHECY_TIME", "09:30"))
+
     # --- scheduling / quota
     prematch_poll_minutes: int = field(default_factory=lambda: _i("PREMATCH_POLL_MINUTES", 30))
     live_poll_seconds: int = field(default_factory=lambda: _i("LIVE_POLL_SECONDS", 120))
