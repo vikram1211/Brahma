@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
@@ -16,7 +17,9 @@ from .engine import Engine
 from .scanner import pretty_selection
 from .store import Store
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
+# httpx logs full URLs, and the Telegram URL contains the bot token: keep it out of the logs
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("app")
 
 store = Store(settings.database_path)
