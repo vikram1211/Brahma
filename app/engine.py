@@ -1,0 +1,131 @@
+"""Scan orchestration: pre-match scan and in-play scan, each one cycle."""
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import scanner
+from .alerts import Notifier, format_alert
+from .apifootball import (NOT_STARTED, ApiFootball, QuotaExhausted, parse_fixture, parse_live_odds,
+                          parse_prematch_odds, parse_statistics)
+from .config import Settings
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+DEFAULT_XG = (1.45, 1.15)  # used only when no pre-match odds were ever seen for a live match
+
+
+class Engine:
+    def __init__(self, s: Settings, api: ApiFootball, store: Store, notifier: Notifier):
+        self.s, self.api, self.store, self.notifier = s, api, store, notifier
+
+    def _watched(self, fx) -> bool:
+        return not self.s.leagues or fx.league_id in self.s.leagues
+
+    def _emit(self, cands) -> int:
+        sent = 0
+        for c in cands:
+            if c.flag == "CHECK" and not self.s.alert_suspicious:
+                continue
+            if not self.store.should_alert(c, self.s.realert_ev_step):
+                continue
+            self.notifier.send(format_alert(c, self.s))
+            self.store.save_alert(c)
+            sent += 1
+        return sent
+
+    # ------------------------------------------------------------ pre-match
+    def scan_prematch(self) -> dict:
+        calls0 = self.api.calls
+        today = datetime.now(ZoneInfo(self.s.timezone)).strftime("%Y-%m-%d")
+        n_fx = n_c = n_a = 0
+        err = None
+        board = []
+        try:
+            fixtures = {f.id: f for f in map(parse_fixture, self.api.fixtures_by_date(today)) if self._watched(f)}
+            odds_items = self.api.prematch_odds_by_date(today, self.s.max_prematch_odds_pages)
+            for item in odds_items:
+                fx = fixtures.get(item["fixture"]["id"])
+                if fx is None or fx.status not in NOT_STARTED:
+                    continue
+                n_fx += 1
+                ob = parse_prematch_odds(item)
+                team_xg = None
+                if self.s.team_stats_weight > 0 and fx.season:
+                    try:
+                        team_xg = scanner.team_stats_xg(
+                            self.api.team_statistics(fx.home_id, fx.league_id, fx.season),
+                            self.api.team_statistics(fx.away_id, fx.league_id, fx.season))
+                    except QuotaExhausted:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("team stats failed for %s: %s", fx.label, e)
+                xg, cands = scanner.prematch_candidates(fx, ob, self.s, team_xg)
+                if xg:
+                    self.store.save_fixture_xg(fx.id, fx.label, f"{fx.country} - {fx.league}", fx.kickoff,
+                                               fx.status, *xg)
+                # closing-line tracking for selections we already alerted
+                fair, _ = scanner.fair_probabilities(ob, self.s.sharp_bookmakers)
+                for sel in self.store.alerted_selections(fx.id):
+                    best = max(ob.prices.get(sel, {}).values(), default=None)
+                    self.store.update_closing(fx.id, sel, best, round(1 / fair[sel], 3) if sel in fair else None)
+                n_c += len(cands)
+                n_a += self._emit(cands)
+                board.append({"fixture_id": fx.id, "match": fx.label, "league": f"{fx.country} - {fx.league}",
+                              "kickoff": fx.kickoff, "xg": xg, "books": len({b for v in ob.prices.values() for b in v}),
+                              "best": [asdict(c) for c in cands[:3]]})
+            board.sort(key=lambda r: r["kickoff"])
+            self.store.set_latest("today", {"date": today, "fixtures_total": len(fixtures), "priced": board})
+        except QuotaExhausted as e:
+            err = str(e)
+            log.warning(err)
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+            log.exception("pre-match scan failed")
+        self.store.log_scan("prematch", n_fx, n_c, n_a, self.api.calls - calls0, self.api.remaining, err)
+        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "error": err}
+
+    # ------------------------------------------------------------ in-play
+    def scan_live(self) -> dict:
+        calls0 = self.api.calls
+        n_fx = n_c = n_a = 0
+        err = None
+        board = []
+        try:
+            live = [f for f in map(parse_fixture, self.api.live_fixtures()) if self._watched(f) and f.is_live]
+            if live:
+                odds = {it["fixture"]["id"]: it for it in self.api.live_odds()}
+                live = [f for f in live if f.id in odds][: self.s.max_live_fixtures]
+                for fx in live:
+                    n_fx += 1
+                    try:
+                        stats = parse_statistics(self.api.fixture_statistics(fx.id), fx.home_id)
+                    except QuotaExhausted:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("stats failed for %s: %s", fx.label, e)
+                        stats = None
+                    xg = self.store.get_fixture_xg(fx.id)
+                    estimate = xg is None
+                    cands = scanner.live_candidates(fx, stats, parse_live_odds(odds[fx.id]), xg or DEFAULT_XG,
+                                                    self.s, xg_is_estimate=estimate)
+                    n_c += len(cands)
+                    n_a += self._emit(cands)
+                    board.append({"fixture_id": fx.id, "match": fx.label, "league": f"{fx.country} - {fx.league}",
+                                  "minute": fx.minute, "status": fx.status,
+                                  "score": f"{fx.home_goals}-{fx.away_goals}",
+                                  "reds": [fx.red_home, fx.red_away],
+                                  "live_xg": [stats.xg_home, stats.xg_away] if stats else None,
+                                  "prematch_xg": xg, "best": [asdict(c) for c in cands[:3]]})
+            self.store.set_latest("live", board)
+        except QuotaExhausted as e:
+            err = str(e)
+            log.warning(err)
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+            log.exception("live scan failed")
+        self.store.log_scan("live", n_fx, n_c, n_a, self.api.calls - calls0, self.api.remaining, err)
+        return {"fixtures": n_fx, "candidates": n_c, "alerts": n_a, "error": err}

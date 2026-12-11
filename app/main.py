@@ -1,0 +1,180 @@
+"""Web service: background scanners + a small dashboard and JSON API."""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
+
+from .alerts import Notifier
+from .apifootball import ApiFootball
+from .config import settings
+from .engine import Engine
+from .scanner import pretty_selection
+from .store import Store
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("app")
+
+store = Store(settings.database_path)
+api = ApiFootball(settings.api_football_key, settings.api_football_base, settings.timezone,
+                  reserve=settings.min_requests_reserve)
+notifier = Notifier(settings)
+engine = Engine(settings, api, store, notifier)
+_lock = asyncio.Lock()
+
+
+async def _run(fn):
+    async with _lock:  # never run two scans at once (shared quota and DB)
+        return await asyncio.to_thread(fn)
+
+
+async def prematch_loop():
+    while True:
+        res = await _run(engine.scan_prematch)
+        log.info("pre-match scan: %s (API remaining %s)", res, api.remaining)
+        await asyncio.sleep(settings.prematch_poll_minutes * 60)
+
+
+async def live_loop():
+    await asyncio.sleep(20)
+    while True:
+        res = await _run(engine.scan_live)
+        log.info("live scan: %s (API remaining %s)", res, api.remaining)
+        await asyncio.sleep(settings.live_poll_seconds)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    tasks = []
+    if not settings.api_football_key:
+        log.warning("API_FOOTBALL_KEY is not set: scanners are disabled")
+    elif settings.scheduler_enabled:
+        tasks = [asyncio.create_task(prematch_loop()), asyncio.create_task(live_loop())]
+        if notifier.enabled:
+            notifier.send("✅ Football value alerts started. Scanning today's fixtures and live games.")
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app = FastAPI(title="Football value alerts", lifespan=lifespan)
+
+
+def _auth(token: str | None):
+    if settings.dashboard_token and token != settings.dashboard_token:
+        raise HTTPException(status_code=401, detail="add ?token=<DASHBOARD_TOKEN>")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "api_remaining": api.remaining, "api_calls": api.calls,
+            "alerts_channel": notifier.enabled, "scanner": bool(settings.api_football_key)}
+
+
+@app.get("/api/today")
+def api_today(token: str | None = Query(None)):
+    _auth(token)
+    return store.get_latest("today")
+
+
+@app.get("/api/live")
+def api_live(token: str | None = Query(None)):
+    _auth(token)
+    return store.get_latest("live")
+
+
+@app.get("/api/alerts")
+def api_alerts(token: str | None = Query(None), limit: int = 200):
+    _auth(token)
+    return store.alerts(limit)
+
+
+@app.get("/api/scans")
+def api_scans(token: str | None = Query(None)):
+    _auth(token)
+    return store.scans()
+
+
+@app.post("/api/scan/{kind}")
+async def scan_now(kind: str, token: str | None = Query(None)):
+    _auth(token)
+    if kind not in ("prematch", "live"):
+        raise HTTPException(404)
+    return await _run(engine.scan_prematch if kind == "prematch" else engine.scan_live)
+
+
+@app.post("/api/test-alert")
+def test_alert(token: str | None = Query(None)):
+    _auth(token)
+    ok = notifier.send("🔔 Test alert from football value alerts.")
+    return {"sent": ok, "channel_configured": notifier.enabled}
+
+
+# ------------------------------------------------------------------ dashboard
+CSS = """
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:16px;background:#0f1115;color:#e6e6e6}
+h1{font-size:20px;margin:0 0 4px} h2{font-size:16px;margin:24px 0 8px;color:#9ecbff}
+.muted{color:#8a8f98;font-size:13px} table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:6px 8px;border-bottom:1px solid #23262d;text-align:left;vertical-align:top}
+th{color:#8a8f98;font-weight:500} .v{color:#4ade80;font-weight:600} .c{color:#fbbf24}
+.wrap{overflow-x:auto}
+"""
+
+
+def _sel(c):
+    h, a = (c["match"].split(" v ", 1) + [""])[:2]
+    return pretty_selection(c["selection"], h, a)
+
+
+def _best(rows):
+    if not rows:
+        return '<span class="muted">no value</span>'
+    out = []
+    for c in rows:
+        cls = "v" if c["flag"] == "VALUE" else "c"
+        out.append(f'<span class="{cls}">{html.escape(_sel(c))} @ {c["odds"]:.2f} ({c["ev"]*100:+.1f}%)</span>')
+    return "<br>".join(out)
+
+
+def _pair(v):
+    return "" if not v or v[0] is None else f"{v[0]:.2f}-{v[1]:.2f}"
+
+
+def _pct(v):
+    return "" if v is None else f"{v * 100:+.1f}%"
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(token: str | None = Query(None)):
+    _auth(token)
+    live, today, alerts = store.get_latest("live"), store.get_latest("today"), store.alerts(30)
+    e = html.escape
+    rows_live = "".join(
+        f"<tr><td>{e(r['match'])}<div class=muted>{e(r['league'])}</div></td>"
+        f"<td>{r['minute']}' {e(r['score'])}</td><td>{_pair(r.get('live_xg'))}</td>"
+        f"<td>{_best(r['best'])}</td></tr>"
+        for r in live["data"]) or "<tr><td colspan=4 class=muted>no live games with odds right now</td></tr>"
+    td = today["data"] or {}
+    rows_today = "".join(
+        f"<tr><td>{e(r['kickoff'][11:16])}</td><td>{e(r['match'])}<div class=muted>{e(r['league'])}</div></td>"
+        f"<td>{_pair(r['xg'])}</td><td>{r['books']}</td><td>{_best(r['best'])}</td></tr>"
+        for r in (td.get("priced") or [])) or "<tr><td colspan=5 class=muted>no scan yet</td></tr>"
+    rows_alerts = "".join(
+        f"<tr><td>{e(a['ts'][5:16].replace('T', ' '))}</td><td>{e(a['mode'])}</td><td>{e(a['match'])}</td>"
+        f"<td>{e(_sel(a))}</td><td>{a['odds']:.2f} <span class=muted>{e(a['bookmaker'])}</span></td>"
+        f"<td>{_pct(a['ev'])}</td><td>{a['stake_pct']:.2f}%</td><td>{_pct(a.get('clv'))}</td></tr>"
+        for a in alerts) or "<tr><td colspan=8 class=muted>no alerts yet</td></tr>"
+    left = api.remaining if api.remaining is not None else "?"
+    return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
+<meta http-equiv=refresh content=60><title>Football value alerts</title><style>{CSS}</style></head><body>
+<h1>Football value alerts</h1>
+<div class=muted>API requests left today: {left} · live updated {e(str(live['ts']))} · today updated {e(str(today['ts']))}</div>
+<h2>Live</h2><div class=wrap><table><tr><th>Match</th><th>State</th><th>Live xG</th><th>Best edges</th></tr>{rows_live}</table></div>
+<h2>Today ({e(str(td.get('date', '')))}: {len(td.get('priced') or [])} priced of {td.get('fixtures_total', 0)} fixtures)</h2>
+<div class=wrap><table><tr><th>KO</th><th>Match</th><th>xG</th><th>Books</th><th>Best edges</th></tr>{rows_today}</table></div>
+<h2>Recent alerts</h2><div class=wrap><table><tr><th>Time (UTC)</th><th>Mode</th><th>Match</th><th>Selection</th><th>Odds</th><th>EV</th><th>Stake</th><th>CLV</th></tr>{rows_alerts}</table></div>
+</body></html>"""

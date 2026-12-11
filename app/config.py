@@ -1,0 +1,78 @@
+"""Settings, all read from environment variables (Railway → Variables)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _f(name: str, default: float) -> float:
+    v = os.getenv(name)
+    return float(v) if v not in (None, "") else default
+
+
+def _i(name: str, default: int) -> int:
+    v = os.getenv(name)
+    return int(v) if v not in (None, "") else default
+
+
+def _b(name: str, default: bool) -> bool:
+    v = os.getenv(name)
+    if v in (None, ""):
+        return default
+    return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _list(name: str) -> list[str]:
+    v = os.getenv(name, "")
+    return [x.strip() for x in v.split(",") if x.strip()]
+
+
+@dataclass
+class Settings:
+    # --- data
+    api_football_key: str = field(default_factory=lambda: os.getenv("API_FOOTBALL_KEY", ""))
+    api_football_base: str = field(default_factory=lambda: os.getenv("API_FOOTBALL_BASE", "https://v3.football.api-sports.io"))
+    timezone: str = field(default_factory=lambda: os.getenv("TIMEZONE", "Asia/Kolkata"))
+    # API-Football league ids to watch; empty = every league that has odds
+    leagues: list[int] = field(default_factory=lambda: [int(x) for x in _list("LEAGUES")])
+    sharp_bookmakers: list[str] = field(default_factory=lambda: [x.lower() for x in (_list("SHARP_BOOKMAKERS") or ["Pinnacle"])])
+    # bookmakers you can actually bet with; empty = all
+    my_bookmakers: list[str] = field(default_factory=lambda: [x.lower() for x in _list("MY_BOOKMAKERS")])
+
+    # --- alerts
+    telegram_bot_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", ""))
+    telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", ""))
+    discord_webhook_url: str = field(default_factory=lambda: os.getenv("DISCORD_WEBHOOK_URL", ""))
+
+    # --- value thresholds
+    min_edge_prematch: float = field(default_factory=lambda: _f("MIN_EDGE_PREMATCH", 0.03))
+    max_edge_prematch: float = field(default_factory=lambda: _f("MAX_EDGE_PREMATCH", 0.08))
+    min_edge_live: float = field(default_factory=lambda: _f("MIN_EDGE_LIVE", 0.05))
+    max_edge_live: float = field(default_factory=lambda: _f("MAX_EDGE_LIVE", 0.10))
+    min_odds: float = field(default_factory=lambda: _f("MIN_ODDS", 1.30))
+    max_odds: float = field(default_factory=lambda: _f("MAX_ODDS", 8.0))
+    min_bookmakers: int = field(default_factory=lambda: _i("MIN_BOOKMAKERS", 3))
+    kelly_fraction: float = field(default_factory=lambda: _f("KELLY_FRACTION", 0.25))
+    kelly_cap: float = field(default_factory=lambda: _f("KELLY_CAP", 0.02))
+    bankroll: float = field(default_factory=lambda: _f("BANKROLL", 10000))
+    alert_suspicious: bool = field(default_factory=lambda: _b("ALERT_SUSPICIOUS", False))
+    # fraction of weight on the team-stats estimate vs market-implied xG (0 = pure market)
+    team_stats_weight: float = field(default_factory=lambda: _f("TEAM_STATS_WEIGHT", 0.0))
+    live_markets: list[str] = field(default_factory=lambda: _list("LIVE_MARKETS") or ["1x2", "totals", "btts"])
+    live_ah_rest_of_match: bool = field(default_factory=lambda: _b("LIVE_AH_REST_OF_MATCH", True))
+
+    # --- scheduling / quota
+    prematch_poll_minutes: int = field(default_factory=lambda: _i("PREMATCH_POLL_MINUTES", 30))
+    live_poll_seconds: int = field(default_factory=lambda: _i("LIVE_POLL_SECONDS", 120))
+    max_prematch_odds_pages: int = field(default_factory=lambda: _i("MAX_PREMATCH_ODDS_PAGES", 5))
+    max_live_fixtures: int = field(default_factory=lambda: _i("MAX_LIVE_FIXTURES", 10))
+    min_requests_reserve: int = field(default_factory=lambda: _i("MIN_REQUESTS_RESERVE", 10))
+    realert_ev_step: float = field(default_factory=lambda: _f("REALERT_EV_STEP", 0.02))
+    scheduler_enabled: bool = field(default_factory=lambda: _b("SCHEDULER_ENABLED", True))
+
+    # --- storage / web
+    database_path: str = field(default_factory=lambda: os.getenv("DATABASE_PATH", "data/value_alerts.db"))
+    dashboard_token: str = field(default_factory=lambda: os.getenv("DASHBOARD_TOKEN", ""))
+
+
+settings = Settings()
