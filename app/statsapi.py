@@ -102,6 +102,18 @@ class StatsApi:
     def live_odds(self, match_id: str) -> dict:
         return self.get(f"/football/matches/{match_id}/odds/live").get("data", {})
 
+    def lineups(self, match_id: str) -> dict:
+        return self.get(f"/football/matches/{match_id}/lineups").get("data", {})
+
+    def team_stats(self, team_id: str, season_id: str) -> dict:
+        return self.get(f"/football/teams/{team_id}/stats", season_id=season_id).get("data", {})
+
+    def injuries(self, team_id: str) -> dict:
+        return self.get(f"/football/teams/{team_id}/injuries-suspensions", current="true").get("data", {})
+
+    def team_players(self, team_id: str) -> list[dict]:
+        return self.get(f"/football/teams/{team_id}/players", per_page=100).get("data", [])
+
     def competitions(self, page: int = 1) -> dict:
         return self.get("/football/competitions", page=page, per_page=100)
 
@@ -120,6 +132,9 @@ class SMatch:
     odds_available: bool = False
     live_odds_available: bool = False
     raw: dict = field(default_factory=dict)
+    home_id: str | None = None
+    away_id: str | None = None
+    season_id: str | None = None
 
     @property
     def label(self) -> str:
@@ -133,6 +148,8 @@ def parse_match(m: dict) -> SMatch:
         status=str(m.get("status") or ""), home=(m.get("home_team") or {}).get("name", "?"),
         away=(m.get("away_team") or {}).get("name", "?"), home_goals=sc.get("home"), away_goals=sc.get("away"),
         odds_available=bool(m.get("odds_available")), live_odds_available=bool(m.get("live_odds_available")), raw=m,
+        home_id=(m.get("home_team") or {}).get("id"), away_id=(m.get("away_team") or {}).get("id"),
+        season_id=m.get("season_id"),
     )
 
 

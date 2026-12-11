@@ -77,7 +77,10 @@ TheStatsAPI is **never polled automatically**: each command spends requests only
 | `/today` | today's matches with kick-off (your timezone), competition, 🔴 live / ✅ finished | 1 (+1 once for league names) |
 | `/live` | matches in play now, numbered; 💹 = live odds available | 1 |
 | `/analyze 2` or `/analyze 1 3` | in-play analysis: minute, score, stats, xG (or a shots-based estimate), the model's remaining-goals forecast, probabilities and fair odds vs live prices, value / CHECK flags, pressure and late-goals insights | 2–3 per match (pre-match odds are cached after the first time) |
+| `/analyze 2 full` | everything above **plus a second opinion**: lineups (formation, confirmed or predicted), injuries and suspensions with ⭐ key players (top-5 squad market value), top players left out of a confirmed XI, league position, form, season xG for/against. **Flags** where these disagree with the odds (e.g. season xG says a team should create 0.4 more than the price implies, or a key player is out) | +7 the first time; squads cached 7 days, stats and injuries 6 h, lineups 20 min, so a repeat costs ~2 |
 | `/usage` | requests left, from the last response headers | 0 |
+
+The second opinion is **shown, not priced in**: an unproven signal mixed into the price made the backtest worse. Every `full` analysis is logged (`GET /api/second-opinions?token=…`) with the market's and the season-form xG and the flags, so after a few weeks you can check whether the flags really point to mistakes in the odds.
 
 The service refuses to spend below `STATSAPI_RESERVE` (default 5) requests. The last raw response of each endpoint is saved, and `GET /api/statsapi/debug?token=…` shows it, so parsing can be fixed without spending more requests.
 

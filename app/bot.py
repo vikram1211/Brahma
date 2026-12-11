@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import context as ctxmod
 from . import insights as ins
 from . import pricing, scanner
 from .apifootball import Fixture
@@ -100,6 +101,8 @@ class Bot:
                 "/today: today's matches (1 request)\n"
                 "/live: matches in play now, numbered (1 request)\n"
                 "/analyze 2: analyse match #2 from the last list (2–3 requests each, max 5 per command)\n"
+                "/analyze 2 full: also lineups, injuries, key players, season xG and form, and flags where they "
+                "disagree with the odds (~5–7 more the first time, cached after)\n"
                 "/usage: requests left (free)\n\n" + self._usage_line())
 
     def today(self) -> str:
@@ -142,6 +145,7 @@ class Bot:
     def analyze(self, args: list[str]) -> str:
         if not self.last_list:
             return "Send /live first, then /analyze N with a number from that list."
+        full = any(a.lower() in ("full", "f", "deep") for a in args)
         nums = []
         for a in args:
             for p in re.split(r"[,\s]+", a):
@@ -155,7 +159,7 @@ class Bot:
             if not 1 <= n <= len(self.last_list):
                 out.append(f"#{n}: not in the last list ({len(self.last_list)} matches).")
                 continue
-            out.append(self.analyze_match(self.last_list[n - 1]))
+            out.append(self.analyze_match(self.last_list[n - 1], full=full))
         return "\n\n".join(out) + "\n\n" + self._usage_line()
 
     # ------------------------------------------------------------ analysis
@@ -179,7 +183,7 @@ class Bot:
         self.store.save_fixture_xg(fid, m.label, str(m.competition_id), m.utc_date, "pre", hx, ax)
         return (hx, ax), f"pre-match xG from closing odds ({src.get('home', '?')})"
 
-    def analyze_match(self, m: SMatch) -> str:
+    def analyze_match(self, m: SMatch, full: bool = False) -> str:
         e = html.escape
         try:
             state = parse_live_stats(self.api.live_stats(m.id))
@@ -263,6 +267,12 @@ class Bot:
         lines.append("<b>Verdict</b>\n" + "\n".join(verdict))
         if notes:
             lines.append("<i>" + e("; ".join(notes)) + "</i>")
+        if full:
+            market_xg = None if estimate else xg
+            ctx = ctxmod.compare(ctxmod.gather(self.api, self.store, m), market_xg)
+            lines.append(ctxmod.format_context(ctx, market_xg))
+            self.store.log_second_opinion(m.id, m.label, minute, f"{state.home_goals}-{state.away_goals}",
+                                          market_xg, ctx.alt_xg, ctx.flags)
         return "\n".join(lines)
 
 

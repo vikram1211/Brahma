@@ -175,3 +175,78 @@ def test_real_responses_parse_and_analyze(tmp_path):
     assert "1-1" in rep and "Prices" in rep and "Verdict" in rep
     assert "xG 0.65–0.78" in rep and "dangerous attacks" in rep
     assert "Both teams to score" not in rep.split("<b>Prices</b>")[1].split("<b>Verdict</b>")[0]  # settled at 1-1
+
+
+# ------------------------------------------------------------------ /analyze N full (second opinion)
+LINEUPS = {"data": {"match_id": "mt_1", "confirmed": True, "bench_available": True, "type": "team_sheet",
+                    "home": {"id": "tm_1", "name": "Al Ittihad", "formation": "4-3-3",
+                             "starting_xi": [{"id": f"pl_h{i}", "name": f"H{i}", "position": "M", "jersey_number": i}
+                                             for i in range(2, 13)], "substitutes": []},
+                    "away": {"id": "tm_2", "name": "Al Ahli", "formation": "4-2-3-1",
+                             "starting_xi": [{"id": f"pl_a{i}", "name": f"A{i}", "position": "M", "jersey_number": i}
+                                             for i in range(1, 12)], "substitutes": []}}}
+
+
+def squad(prefix, n=20):
+    # player 1 is the most valuable
+    return {"data": [{"id": f"pl_{prefix}{i}", "name": f"{prefix.upper()}{i}", "market_value": 100_000_000 / i}
+                     for i in range(1, n + 1)]}
+
+
+TEAM_STATS = {
+    "tm_1": {"data": {"matches_played": 10, "xg_matches": 10, "expected_goals_for": 25.0, "expected_goals_against": 8.0,
+                      "form": "WWWWW", "position": 1, "goals_for": 24, "goals_against": 7}},
+    "tm_2": {"data": {"matches_played": 10, "xg_matches": 10, "expected_goals_for": 11.0, "expected_goals_against": 16.0,
+                      "form": "WLDLW", "position": 9, "goals_for": 12, "goals_against": 15}},
+}
+INJ = {"tm_1": {"data": {"injuries": [], "suspensions": []}},
+       "tm_2": {"data": {"injuries": [{"player_id": "pl_a1", "status": "out", "reason": "hamstring", "active": True}],
+                         "suspensions": [{"player_id": "pl_a15", "reason": "red card", "matches": 1, "active": True}]}}}
+
+
+def full_transport(calls):
+    base = transport(calls)
+
+    def handler(req):
+        p = req.url.path
+        if p.endswith("/lineups"):
+            calls.append(p)
+            return httpx.Response(200, headers={"X-Monthly-Quota-Remaining": "150"}, json=LINEUPS)
+        for tid in ("tm_1", "tm_2"):
+            if f"/teams/{tid}/" in p:
+                calls.append(p)
+                if p.endswith("/stats"):
+                    return httpx.Response(200, json=TEAM_STATS[tid])
+                if p.endswith("/injuries-suspensions"):
+                    return httpx.Response(200, json=INJ[tid])
+                if p.endswith("/players"):
+                    return httpx.Response(200, json=squad("h" if tid == "tm_1" else "a"))
+        return base.handle_request(req)
+    return httpx.MockTransport(handler)
+
+
+def test_analyze_full_flags_and_caches(tmp_path):
+    calls = []
+    s = settings(database_path=str(tmp_path / "f.db"), timezone="Asia/Kolkata")
+    bot = Bot(s, StatsApi("k", debug_dir=str(tmp_path / "d"), transport=full_transport(calls)),
+              Store(s.database_path), lambda t: None)
+    LIVE_LIST["data"][0]["season_id"] = "sn_1"
+    try:
+        bot.handle("/live")
+        n0 = len(calls)
+        rep = bot.handle("/analyze 1 full")
+    finally:
+        LIVE_LIST["data"][0].pop("season_id", None)
+    assert "Second opinion" in rep and "4-3-3" in rep
+    assert "Al Ahli missing key player(s): A1 (injured: hamstring)" in rep
+    assert "A15" in rep  # suspended (not key) still listed
+    assert "Al Ittihad top-value player(s) not starting: H1" in rep
+    assert "Season xG says Al Ittihad should create more" in rep
+    assert "Al Ittihad on a streak" in rep
+    first_cost = len(calls) - n0
+    assert first_cost == 3 + 7  # live analysis + lineups, 2 stats, 2 injuries, 2 squads
+    n1 = len(calls)
+    bot.handle("/analyze 1 full")
+    assert len(calls) - n1 == 2  # live-stats + live odds only; everything else cached
+    log = bot.store.second_opinions()
+    assert log and log[0]["flags"] and log[0]["alt_home_xg"] > log[0]["market_home_xg"]

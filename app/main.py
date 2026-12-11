@@ -143,6 +143,13 @@ def bot_command(text: str = Query(...), token: str | None = Query(None), send: b
     return {"reply": reply, "quota_remaining": bot.api.quota_remaining, "calls": bot.api.calls}
 
 
+@app.get("/api/second-opinions")
+def api_second_opinions(token: str | None = Query(None), limit: int = 100):
+    """Logged /analyze ... full flags, to check later whether they pointed at real market mistakes."""
+    _auth(token)
+    return store.second_opinions(limit)
+
+
 @app.get("/api/statsapi/debug")
 def statsapi_debug(token: str | None = Query(None)):
     """Last raw response per StatsAPI endpoint (for fixing parsers without spending requests)."""

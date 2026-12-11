@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS insights (
     prob REAL, odds REAL, bookmaker TEXT, ev REAL, reason TEXT, mode TEXT, score TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_insights_key ON insights (fixture_id, kind, selection);
+CREATE TABLE IF NOT EXISTS second_opinion (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT, match_id TEXT, match TEXT, minute INTEGER, score TEXT,
+    market_home_xg REAL, market_away_xg REAL, alt_home_xg REAL, alt_away_xg REAL, flags TEXT
+);
 CREATE TABLE IF NOT EXISTS latest (
     kind TEXT PRIMARY KEY, ts TEXT, payload TEXT
 );
@@ -152,6 +157,22 @@ class Store:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM insights ORDER BY id DESC LIMIT ?", (limit,))]
 
+    # ---- second-opinion log (to judge later whether the flags point at real market mistakes)
+    def log_second_opinion(self, match_id, match, minute, score, market_xg, alt_xg, flags: list[str]):
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO second_opinion (ts, match_id, match, minute, score, market_home_xg, market_away_xg, "
+                "alt_home_xg, alt_away_xg, flags) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (now(), match_id, match, minute, score, *(market_xg or (None, None)), *(alt_xg or (None, None)),
+                 json.dumps(flags)))
+
+    def second_opinions(self, limit=100) -> list[dict]:
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute("SELECT * FROM second_opinion ORDER BY id DESC LIMIT ?", (limit,))]
+        for r in rows:
+            r["flags"] = json.loads(r["flags"] or "[]")
+        return rows
+
     # ---- scans & latest snapshots for the dashboard
     def log_scan(self, kind, fixtures, candidates, alerts, api_calls, api_remaining, error=None):
         with self.lock, self.db:
@@ -167,6 +188,15 @@ class Store:
         with self.lock, self.db:
             self.db.execute("INSERT INTO latest VALUES (?,?,?) ON CONFLICT(kind) DO UPDATE SET ts=excluded.ts, "
                             "payload=excluded.payload", (kind, now(), json.dumps(payload)))
+
+    def cache_get(self, kind: str, max_age_hours: float):
+        """Cached payload if younger than max_age_hours, else None."""
+        r = self.get_latest(kind)
+        if not r["ts"]:
+            return None
+        from datetime import datetime as _dt
+        age = (_dt.now(timezone.utc) - _dt.fromisoformat(r["ts"])).total_seconds() / 3600
+        return r["data"] if age <= max_age_hours else None
 
     def get_latest(self, kind: str):
         with self.lock:
