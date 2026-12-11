@@ -83,7 +83,7 @@ async def lifespan(_app: FastAPI):
     elif settings.scheduler_enabled:
         tasks = [asyncio.create_task(prematch_loop()), asyncio.create_task(live_loop())]
         if notifier.enabled:
-            notifier.send("✅ Brahma started ( + ("free data: ESPN + football-data.co.uk"
+            notifier.send("✅ Brahma started (" + ("free data: ESPN + football-data.co.uk"
                           if api is None else "API-Football") + "). Scanning today's fixtures and live games.")
     if poller is not None:
         threading.Thread(target=poller.run_forever, daemon=True, name="telegram-bot").start()
