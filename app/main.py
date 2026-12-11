@@ -303,7 +303,7 @@ def dashboard(token: str | None = Query(None)):
         f"<td>{_pct(i['ev'])}</td><td class=muted>{e(i['reason'])}</td></tr>"
         for i in picks) or "<tr><td colspan=8 class=muted>nothing yet</td></tr>"
     left = (f"API requests left today: {_remaining() if _remaining() is not None else '?'}"
-            if api is not None else "source: ESPN + football-data.co.uk (free)")
+            if api is not None else f"source: {(today['data'] or {}).get('source', 'free data')}")
     return f"""<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
 <meta http-equiv=refresh content=60><title>Brahma</title><link rel=icon href="/favicon.png">
 <link rel=preconnect href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&display=swap" rel=stylesheet>

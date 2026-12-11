@@ -223,7 +223,9 @@ class FreeEngine(Engine):
             n_i = self._emit_insights(found)
             board.sort(key=lambda r: r["kickoff"])
             self.store.set_latest("today", {"date": now.strftime("%Y-%m-%d"), "fixtures_total": total,
-                                            "priced": board, "source": "ESPN + football-data.co.uk"})
+                                            "priced": board,
+                                            "source": ("ESPN + football-data.co.uk" if espn_ok
+                                                       else "football-data.co.uk only (ESPN unreachable)")})
         except Exception as e:  # noqa: BLE001
             err = f"{type(e).__name__}: {e}"
             log.exception("free pre-match scan failed")
