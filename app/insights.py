@@ -98,6 +98,8 @@ def prematch_insights(fx: Fixture, ob: OddsBook, xg: tuple[float, float], fair_n
     # strong picks: best one per market
     by_market: dict[str, tuple[str, float]] = {}
     for key in _PICK_KEYS:
+        if not ob.prices.get(key):
+            continue  # no price for this market: the model's number is unanchored (e.g. totals from 1X2 alone)
         p = priced.prob(key)
         if p is None or p < s.pick_min_prob:
             continue

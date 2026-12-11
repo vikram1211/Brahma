@@ -240,3 +240,12 @@ def test_engine_sends_one_digest(tmp_path):
     digests = [m for m in eng.notifier.sent if "Worth a look" in m]
     assert len(digests) == 1
     assert eng.scan_prematch()["insights"] == 0  # same items are not re-sent
+
+
+def test_strong_picks_need_a_priced_market():
+    from app import insights as ins
+    fx = parse_fixture(fakes.fixture(1, "NS", None, "Home Town", "Away City"))
+    ob = parse_prematch_odds(fakes.PREMATCH_ODDS)
+    ob.prices.pop("over2.5"); ob.prices.pop("under2.5"); ob.prices.pop("btts_yes"); ob.prices.pop("btts_no")
+    items = ins.prematch_insights(fx, ob, (3.5, 3.5), {}, {}, settings(pick_min_prob=0.5))
+    assert not any(i.kind == "strong" and i.selection.startswith(("over", "under", "btts")) for i in items)
