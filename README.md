@@ -32,6 +32,8 @@ football-data.co.uk ──► Bet365, Betfred, Sky Bet, Pinnacle*, Betfair Excha
 | football-data.co.uk results | years of results with **closing odds** (Pinnacle, best, average) and **match xG** for the current season | daily |
 
 ESPN matches and football-data matches are joined by date and fuzzy team names ("Manchester United" = "Man United").
+
+**ESPN refuses requests from most cloud hosts (403), including Railway.** The service then falls back to football-data alone for pre-match: every football-data fixture becomes its own match, which keeps the line-shopping value alerts working. It retries ESPN every 6 hours. Live alerts, DraftKings prices, the model and leagues football-data doesn't cover (Saudi, ISL, Champions League) need ESPN, so run the service from a home connection (`uvicorn app.main:app`) or set `DATA_SOURCE=apifootball` with a working key.
 Live polling only runs for leagues that have a match in play. `DATA_SOURCE=apifootball` switches back to the API-Football engine.
 
 ## Backtest: what actually has an edge?
