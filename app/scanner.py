@@ -184,7 +184,9 @@ def _evaluate(priced: pricing.Priced, ob: OddsBook, fx: Fixture, s: Settings, mo
 def prematch_candidates(fx: Fixture, ob: OddsBook, s: Settings,
                         team_xg: tuple[float, float] | None = None) -> tuple[tuple[float, float] | None, list[Candidate]]:
     fair, src = fair_probabilities(ob, s.sharp_bookmakers)
-    targets = {k: v for k, v in fair.items() if k in ("home", "draw", "away") or k.startswith("over")}
+    # fit only on 1X2 and half-goal totals (quarter/whole lines carry push effects)
+    targets = {k: v for k, v in fair.items()
+               if k in ("home", "draw", "away") or (k.startswith("over") and float(k[4:]) % 1 == 0.5)}
     if not all(k in targets for k in ("home", "draw", "away")):
         return None, []
     hx, ax, _err = pricing.fit_xg(targets)

@@ -68,6 +68,17 @@ def p_over_under(f: np.ndarray, line: float) -> tuple[float, float, float]:
     return over, under, push
 
 
+def totals_ev(f: np.ndarray, side: str, line: float, odds: float) -> float:
+    """EV per unit on over/under `line`; quarter lines (2.25, 2.75) settle half on each neighbour."""
+    parts = _ah_split(line)
+    ev = 0.0
+    for L in parts:
+        o, u, push = p_over_under(f, L)
+        win = o if side == "over" else u
+        ev += (win * (odds - 1) - (1 - win - push)) / len(parts)
+    return ev
+
+
 def p_btts(f: np.ndarray) -> float:
     return float(f[1:, 1:].sum())
 
@@ -212,15 +223,22 @@ class Priced:
                 d = {-k: p for k, p in d.items()}
             ev = ah_ev(d, line, odds)
             return ev, 1 / ah_fair_odds(d, line)
+        if key.startswith(("over", "under")):
+            side = "over" if key.startswith("over") else "under"
+            line = float(key[len(side):])
+            ev = totals_ev(self.final, side, line, odds)
+            lo, hi = 1.001, 1000.0  # break-even odds -> effective win probability
+            for _ in range(60):
+                mid = (lo + hi) / 2
+                if totals_ev(self.final, side, line, mid) > 0:
+                    hi = mid
+                else:
+                    lo = mid
+            return ev, 1 / ((lo + hi) / 2)
         p = self.prob(key)
         if p is None:
             raise KeyError(key)
-        o, u, push = (0, 0, 0)
-        if key.startswith(("over", "under")):
-            side = "over" if key.startswith("over") else "under"
-            o, u, push = p_over_under(self.final, float(key[len(side):]))
-        lose = 1 - p - push
-        return p * (odds - 1) - lose, p
+        return p * odds - 1, p
 
 
 def price(state: MatchState) -> Priced:

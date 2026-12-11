@@ -217,11 +217,17 @@ def _map_prematch_bet(name: str, value: str, handicap=None) -> str | None:
     if n in ("both teams score", "both teams to score", "both teams to score - full time"):
         return {"yes": "btts_yes", "no": "btts_no"}.get(v)
     if n in ("asian handicap", "asian handicap - full time"):
+        # API-Football quotes the HOME team's handicap on both sides:
+        # "Home -0.5" / "Away -0.5" means home -0.5 vs away +0.5.
         m = _AH_RE.match(v)
-        if m:
-            return f"ah_{m.group(1)}{_fmt_line(float(m.group(2)))}"
-        if v in ("home", "away") and handicap not in (None, ""):
-            return f"ah_{v}{_fmt_line(float(handicap))}"
+        side, line = (m.group(1), float(m.group(2))) if m else (v, None)
+        if line is None and v in ("home", "away") and handicap not in (None, ""):
+            line = float(handicap)
+        if line is None or side not in ("home", "away"):
+            return None
+        if side == "away":
+            line = -line
+        return f"ah_{side}{_fmt_line(line)}"
     return None
 
 

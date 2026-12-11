@@ -155,3 +155,33 @@ def test_alert_text():
     _, cands = scanner.prematch_candidates(fx, parse_prematch_odds(fakes.PREMATCH_ODDS), settings())
     txt = format_alert(cands[0], settings())
     assert "Home Town to win @ 2.28" in txt and "EV +" in txt and "Stake" in txt
+
+
+# ------------------------------------------------------------------ real-data regressions
+def test_api_football_ah_uses_home_line_for_both_sides():
+    item = {"fixture": {"id": 5}, "bookmakers": [{"name": "Bet365", "bets": [{"name": "Asian Handicap", "values": [
+        {"value": "Home -0.5", "odd": "3.30"}, {"value": "Away -0.5", "odd": "1.32"},
+        {"value": "Home +0.25", "odd": "2.08"}, {"value": "Away +0.25", "odd": "1.72"}]}]}]}
+    p = parse_prematch_odds(item).prices
+    assert p["ah_home-0.5"]["Bet365"] == 3.30 and p["ah_away+0.5"]["Bet365"] == 1.32
+    assert p["ah_away-0.25"]["Bet365"] == 1.72
+
+
+def test_quarter_totals_split_stakes():
+    pr = pricing.price(pricing.MatchState(1.5, 1.2))
+    ev_q, _ = pr.ev("over2.75", 2.0)
+    ev_a, _ = pr.ev("over2.5", 2.0)
+    ev_b, _ = pr.ev("over3", 2.0)
+    assert ev_q == pytest.approx((ev_a + ev_b) / 2)
+    ev_line, p = pr.ev("over3", 1 / 0.5)
+    assert 0 < p < 1
+
+
+def test_league_mode_uses_per_fixture_odds_and_live_window(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    eng, s = make_engine(tmp_path, leagues=[39], prematch_window_hours=10**7)
+    r = eng.scan_prematch()
+    assert r["error"] is None and r["fixtures"] == 1
+    ko = datetime.fromisoformat("2099-12-11T20:00:00+05:30")
+    assert eng.live_window_open(ko + timedelta(minutes=60))
+    assert not eng.live_window_open(ko + timedelta(hours=5))

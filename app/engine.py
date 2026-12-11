@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import scanner
@@ -21,6 +21,21 @@ DEFAULT_XG = (1.45, 1.15)  # used only when no pre-match odds were ever seen for
 class Engine:
     def __init__(self, s: Settings, api: ApiFootball, store: Store, notifier: Notifier):
         self.s, self.api, self.store, self.notifier = s, api, store, notifier
+        self.kickoffs: list[datetime] | None = None  # watched kickoffs from the last pre-match scan
+
+    @staticmethod
+    def _ko(fx) -> datetime | None:
+        try:
+            return datetime.fromisoformat(fx.kickoff)
+        except (TypeError, ValueError):
+            return None
+
+    def live_window_open(self, now: datetime | None = None) -> bool:
+        """With LEAGUES set, only poll live while a watched match can be in play (saves API quota)."""
+        if not self.s.leagues or self.kickoffs is None:
+            return True
+        now = now or datetime.now(timezone.utc)
+        return any(k - timedelta(minutes=5) <= now <= k + timedelta(minutes=135) for k in self.kickoffs)
 
     def _watched(self, fx) -> bool:
         return not self.s.leagues or fx.league_id in self.s.leagues
@@ -46,7 +61,19 @@ class Engine:
         board = []
         try:
             fixtures = {f.id: f for f in map(parse_fixture, self.api.fixtures_by_date(today)) if self._watched(f)}
-            odds_items = self.api.prematch_odds_by_date(today, self.s.max_prematch_odds_pages)
+            self.kickoffs = [k for k in (self._ko(f) for f in fixtures.values()) if k]
+            if self.s.leagues:
+                # only the watched matches kicking off soon: one request each, soonest first
+                now = datetime.now(timezone.utc)
+                horizon = now + timedelta(hours=self.s.prematch_window_hours)
+                todo = sorted((f for f in fixtures.values()
+                               if f.status in NOT_STARTED and (k := self._ko(f)) and now <= k <= horizon),
+                              key=lambda f: f.kickoff)[: self.s.max_prematch_fixtures]
+                odds_items = []
+                for f in todo:
+                    odds_items += self.api.prematch_odds(f.id)
+            else:
+                odds_items = self.api.prematch_odds_by_date(today, self.s.max_prematch_odds_pages)
             for item in odds_items:
                 fx = fixtures.get(item["fixture"]["id"])
                 if fx is None or fx.status not in NOT_STARTED:
@@ -90,6 +117,8 @@ class Engine:
 
     # ------------------------------------------------------------ in-play
     def scan_live(self) -> dict:
+        if not self.live_window_open():
+            return {"fixtures": 0, "candidates": 0, "alerts": 0, "error": None, "skipped": "no watched match in play"}
         calls0 = self.api.calls
         n_fx = n_c = n_a = 0
         err = None
@@ -102,7 +131,8 @@ class Engine:
                 for fx in live:
                     n_fx += 1
                     try:
-                        stats = parse_statistics(self.api.fixture_statistics(fx.id), fx.home_id)
+                        stats = (parse_statistics(self.api.fixture_statistics(fx.id), fx.home_id)
+                                 if self.s.live_stats else None)
                     except QuotaExhausted:
                         raise
                     except Exception as e:  # noqa: BLE001

@@ -65,12 +65,17 @@ pytest -q
 
 ## API quota
 
-| Scan | Requests |
-|---|---|
-| Pre-match | 1 (fixtures) + 1 per odds page (`MAX_PREMATCH_ODDS_PAGES`) [+2 per fixture if `TEAM_STATS_WEIGHT > 0`] |
-| In-play | 2 (live fixtures + live odds) + 1 per live match (stats), up to `MAX_LIVE_FIXTURES` |
+With `LEAGUES` set (recommended), the service saves requests:
+- **Pre-match:** 1 request for today's fixtures, plus 1 per watched match kicking off within `PREMATCH_WINDOW_HOURS` (up to `MAX_PREMATCH_FIXTURES`), soonest first.
+- **In-play:** runs only while a watched match can be in play (kick-off −5' to +135'). Each poll is 2 requests (live fixtures and live odds), plus 1 per match for live stats when `LIVE_STATS=true`.
 
-The free plan (100/day) covers pre-match scans plus occasional live checks. For proper in-play alerts, use a paid plan or raise `LIVE_POLL_SECONDS`. The client stops when fewer than `MIN_REQUESTS_RESERVE` requests are left.
+Without `LEAGUES`, odds are pulled page by page for every league (`MAX_PREMATCH_ODDS_PAGES`).
+
+The **free plan (100/day)** settings in `.env.example` cover a normal day. On busy weekends the reserve guard (`MIN_REQUESTS_RESERVE`) pauses scanning before the quota runs out. A paid plan makes in-play alerts much more useful: suggested settings are at the bottom of `.env.example`.
+
+## Real-data notes
+- API-Football quotes the **home** team's handicap on both sides of an Asian handicap ("Away -0.5" means Away +0.5). The parser corrects for this.
+- Quarter-goal totals (2.25, 2.75) and whole-goal totals (3.0) settle as split or push bets, and are priced that way. The xG fit uses only half-goal lines.
 
 ## Endpoints
 | Path | What |

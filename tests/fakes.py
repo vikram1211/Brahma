@@ -7,7 +7,7 @@ LIVE_HOME, LIVE_AWAY = 303, 404
 
 def fixture(fid, status, elapsed, home, away, hg=None, ag=None, hid=HOME, aid=AWAY, league=39, events=None):
     return {
-        "fixture": {"id": fid, "date": "2026-12-11T20:00:00+05:30", "status": {"short": status, "elapsed": elapsed}},
+        "fixture": {"id": fid, "date": "2099-12-11T20:00:00+05:30", "status": {"short": status, "elapsed": elapsed}},
         "league": {"id": league, "name": "Premier League", "country": "England", "season": 2026},
         "teams": {"home": {"id": hid, "name": home}, "away": {"id": aid, "name": away}},
         "goals": {"home": hg, "away": ag},
@@ -27,7 +27,7 @@ def book(name, h, d, a, o25, u25, by=None, bn=None, ahh=None, aha=None):
             {"value": "Yes", "odd": str(by)}, {"value": "No", "odd": str(bn)}]})
     if ahh:
         bets.append({"id": 4, "name": "Asian Handicap", "values": [
-            {"value": "Home -0.5", "odd": str(ahh)}, {"value": "Away +0.5", "odd": str(aha)}]})
+            {"value": "Home -0.5", "odd": str(ahh)}, {"value": "Away -0.5", "odd": str(aha)}]})
     return {"id": hash(name) % 1000, "name": name, "bets": bets}
 
 
